@@ -1,13 +1,22 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
+import { useGatheringStore } from '~/stores/gathering'
 import { usePeople } from '~/composables/usePeople'
 
+const store = useGatheringStore()
 const { findByNameOrId } = usePeople()
 const query = ref('')
 const error = ref('')
 const router = useRouter()
 
-// заглушка: сохраняем id в localStorage и идём на дашборд
+onMounted(() => {
+  store.init()
+  // если уже вошли — сразу на дашборд
+  if (store.currentUserId) {
+    router.push('/gathering')
+  }
+})
+
 function login() {
   error.value = ''
   const person = findByNameOrId(query.value)
@@ -15,8 +24,10 @@ function login() {
     error.value = 'Такого участника нет. Проверьте имя или id.'
     return
   }
-  if (import.meta.client) {
-    localStorage.setItem('kusok.currentUserId', person.id)
+  const ok = store.login(person.id)
+  if (!ok) {
+    error.value = 'Такого участника нет.'
+    return
   }
   router.push('/gathering')
 }
