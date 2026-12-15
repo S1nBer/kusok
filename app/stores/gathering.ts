@@ -1,7 +1,9 @@
 import { defineStore } from 'pinia';
 import { usePeople, type Person } from '~/composables/usePeople';
+import { useMenu } from '~/composables/useMenu';
 
-export type SliceStatus = 'free' | 'reserved';
+export type SliceStatus = 'free' | 'reserved' | 'abandoned';
+export type GatheringStatus = 'open' | 'closed';
 
 export interface Slice {
   id: string;
@@ -25,6 +27,7 @@ interface State {
   currentUserId: string | null;
   deadlineAt: number | null;
   virtualNow: number;
+  status: GatheringStatus;
 }
 
 const STORAGE_KEY = 'kusok.state.v1';
@@ -54,20 +57,26 @@ export const useGatheringStore = defineStore('gathering', {
     currentUserId: null,
     deadlineAt: null,
     virtualNow: Date.now(),
+    status: 'open',
   }),
 
   getters: {
     currentUser(state): Person | null {
-      if (!state.currentUserId) return null;
+      if (!state.currentUserId) {
+        return null;
+      }
+
       return state.participants.find((p) => p.id === state.currentUserId) ?? null;
     },
 
-    // пиццы, в которых есть хотя бы одна бронь (пустых не бывает)
-    activePizzas(state): Pizza[] {
-      return state.pizzas.filter((p) => p.slices.some((s) => s.status === 'reserved'));
+    isClosed(state): boolean {
+      return state.status === 'closed';
     },
 
-    // пиццы, где текущий пользователь забронировал хотя бы один кусок
+    activePizzas(state): Pizza[] {
+      return state.pizzas.filter((p) => p.slices.some((s) => s.status !== 'free'));
+    },
+
     myPizzas(state): Pizza[] {
       const uid = state.currentUserId;
 
@@ -78,23 +87,18 @@ export const useGatheringStore = defineStore('gathering', {
       return state.pizzas.filter((p) => p.slices.some((s) => s.ownerId === uid));
     },
 
-    reservedCount(state) {
-      return (pizzaId: string): number => {
-        const p = state.pizzas.find((x) => x.id === pizzaId);
+    msLeft(state): number {
+      if (!state.deadlineAt) {
+        return 0;
+      }
 
-        if (!p) {
-          return 0;
-        }
-
-        return p.slices.filter((s) => s.status === 'reserved').length;
-      };
+      return Math.max(0, state.deadlineAt - state.virtualNow);
     },
   },
 
   actions: {
     init() {
       const people = usePeople();
-      // participants — из people.json, но если в storage уже есть расширенный список — берём его
       const saved = loadFromStorage();
 
       if (!this.participants.length) {
@@ -117,9 +121,16 @@ export const useGatheringStore = defineStore('gathering', {
         this.currentUserId = saved.currentUserId;
       }
 
-      // если дедлайна нет — ставим через 2 часа (демо)
+      if (saved?.status) {
+        this.status = saved.status;
+      }
+
       if (!this.deadlineAt) {
         this.deadlineAt = Date.now() + 2 * 60 * 60 * 1000;
+      }
+
+      if (!this.virtualNow) {
+        this.virtualNow = Date.now();
       }
 
       this.persist();
@@ -136,6 +147,7 @@ export const useGatheringStore = defineStore('gathering', {
         currentUserId: this.currentUserId,
         deadlineAt: this.deadlineAt,
         virtualNow: this.virtualNow,
+        status: this.status,
       };
 
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -159,8 +171,74 @@ export const useGatheringStore = defineStore('gathering', {
       this.persist();
     },
 
+    // ---- виртуальные часы ----
+
+    tick(ms: number) {
+      if (this.status === 'closed') {
+        return;
+      }
+
+      this.virtualNow += ms;
+
+      if (this.deadlineAt && this.virtualNow >= this.deadlineAt) {
+        this.virtualNow = this.deadlineAt;
+        this.closeGathering();
+      }
+
+      this.persist();
+    },
+
+    fastForwardToDeadline() {
+      if (!this.deadlineAt || this.status === 'closed') {
+        return;
+      }
+
+      this.virtualNow = this.deadlineAt;
+      this.closeGathering();
+      this.persist();
+    },
+
+    resetClock() {
+      this.virtualNow = Date.now();
+      this.deadlineAt = Date.now() + 2 * 60 * 60 * 1000;
+      this.status = 'open';
+      this.persist();
+    },
+
+    // ---- закрытие ----
+
+    closeGathering() {
+      if (this.status === 'closed') {
+        return;
+      }
+
+      // пицца невалидна (меньше min) → куски освобождаются, пицца остаётся в истории как cancelled
+      // для простоты: помечаем все невалидные пиццы как cancelled через флаг в slice? —
+      // нет, просто освободим их куски, а саму пиццу оставим с пустыми слотами
+      const menu = useMenu();
+
+      for (const pizza of this.pizzas) {
+        const reserved = pizza.slices.filter((s) => s.status === 'reserved').length;
+        const isValid = reserved >= menu.menu.min_slices_to_order;
+
+        if (!isValid) {
+          for (const s of pizza.slices) {
+            if (s.status === 'reserved') {
+              s.status = 'free';
+              s.ownerId = null;
+            }
+          }
+        }
+      }
+
+      this.status = 'closed';
+      this.persist();
+    },
+
+    // ---- действия с кусками ----
+
     createPizza(halfAId: string, halfBId: string | null, ownerId: string, sliceIndices: number[]) {
-      if (!sliceIndices.length) {
+      if (this.status === 'closed' || !sliceIndices.length) {
         return null;
       }
 
@@ -191,10 +269,15 @@ export const useGatheringStore = defineStore('gathering', {
 
       this.pizzas.push(pizza);
       this.persist();
+
       return pizza;
     },
 
     reserveSlice(pizzaId: string, sliceIndex: number, ownerId: string) {
+      if (this.status === 'closed') {
+        return false;
+      }
+
       const pizza = this.pizzas.find((p) => p.id === pizzaId);
 
       if (!pizza) {
@@ -210,10 +293,15 @@ export const useGatheringStore = defineStore('gathering', {
       slice.status = 'reserved';
       slice.ownerId = ownerId;
       this.persist();
+
       return true;
     },
 
     cancelSlice(pizzaId: string, sliceIndex: number, ownerId: string) {
+      if (this.status === 'closed') {
+        return false;
+      }
+
       const pizza = this.pizzas.find((p) => p.id === pizzaId);
 
       if (!pizza) {
@@ -229,9 +317,38 @@ export const useGatheringStore = defineStore('gathering', {
       slice.status = 'free';
       slice.ownerId = null;
 
-      // если в пицце не осталось броней — удаляем её
-      if (!pizza.slices.some((s) => s.status === 'reserved')) {
+      if (!pizza.slices.some((s) => s.status !== 'free')) {
         this.pizzas = this.pizzas.filter((p) => p.id !== pizzaId);
+      }
+
+      this.persist();
+
+      return true;
+    },
+
+    toggleAbandoned(pizzaId: string, sliceIndex: number, ownerId: string) {
+      if (this.status !== 'closed') {
+        return false;
+      }
+
+      const pizza = this.pizzas.find((p) => p.id === pizzaId);
+
+      if (!pizza) {
+        return false;
+      }
+
+      const slice = pizza.slices.find((s) => s.index === sliceIndex);
+
+      if (!slice || slice.ownerId !== ownerId) {
+        return false;
+      }
+
+      if (slice.status === 'reserved') {
+        slice.status = 'abandoned';
+      } else if (slice.status === 'abandoned') {
+        slice.status = 'reserved';
+      } else {
+        return false;
       }
 
       this.persist();
