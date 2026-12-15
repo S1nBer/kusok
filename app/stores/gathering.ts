@@ -3,7 +3,7 @@ import { usePeople, type Person } from '~/composables/usePeople';
 import { useMenu } from '~/composables/useMenu';
 
 export type SliceStatus = 'free' | 'reserved' | 'abandoned';
-export type GatheringStatus = 'open' | 'closed';
+export type GatheringStatus = 'open' | 'deadline_passed' | 'archived';
 
 export interface Slice {
   id: string;
@@ -25,12 +25,12 @@ interface State {
   pizzas: Pizza[];
   participants: Person[];
   currentUserId: string | null;
+  hostId: string | null;
   deadlineAt: number | null;
-  virtualNow: number;
   status: GatheringStatus;
 }
 
-const STORAGE_KEY = 'kusok.state.v1';
+const STORAGE_KEY = 'kusok.state.v2';
 
 function loadFromStorage(): Partial<State> | null {
   if (typeof window === 'undefined') {
@@ -55,9 +55,9 @@ export const useGatheringStore = defineStore('gathering', {
     pizzas: [],
     participants: [],
     currentUserId: null,
+    hostId: null,
     deadlineAt: null,
-    virtualNow: Date.now(),
-    status: 'open',
+    status: 'archived',
   }),
 
   getters: {
@@ -69,8 +69,24 @@ export const useGatheringStore = defineStore('gathering', {
       return state.participants.find((p) => p.id === state.currentUserId) ?? null;
     },
 
-    isClosed(state): boolean {
-      return state.status === 'closed';
+    isHost(state): boolean {
+      return !!state.currentUserId && state.currentUserId === state.hostId;
+    },
+
+    isOpen(state): boolean {
+      return state.status === 'open';
+    },
+
+    isDeadlinePassed(state): boolean {
+      return state.status === 'deadline_passed';
+    },
+
+    isArchived(state): boolean {
+      return state.status === 'archived';
+    },
+
+    hasGathering(state): boolean {
+      return state.status !== 'archived' && state.deadlineAt !== null;
     },
 
     activePizzas(state): Pizza[] {
@@ -92,7 +108,7 @@ export const useGatheringStore = defineStore('gathering', {
         return 0;
       }
 
-      return Math.max(0, state.deadlineAt - state.virtualNow);
+      return Math.max(0, state.deadlineAt - Date.now());
     },
   },
 
@@ -105,32 +121,35 @@ export const useGatheringStore = defineStore('gathering', {
         this.participants = saved?.participants?.length ? saved.participants : [...people.all];
       }
 
-      if (saved?.pizzas) {
-        this.pizzas = saved.pizzas;
+      if (saved) {
+        if (saved.pizzas) {
+          this.pizzas = saved.pizzas;
+        }
+
+        if (saved.currentUserId) {
+          this.currentUserId = saved.currentUserId;
+        }
+
+        if (saved.hostId) {
+          this.hostId = saved.hostId;
+        }
+
+        if (saved.deadlineAt) {
+          this.deadlineAt = saved.deadlineAt;
+        }
+
+        if (saved.status) {
+          this.status = saved.status;
+        }
       }
 
-      if (saved?.deadlineAt) {
-        this.deadlineAt = saved.deadlineAt;
+      if (!this.hostId) {
+        this.hostId = 'anya';
       }
 
-      if (saved?.virtualNow) {
-        this.virtualNow = saved.virtualNow;
-      }
-
-      if (saved?.currentUserId) {
-        this.currentUserId = saved.currentUserId;
-      }
-
-      if (saved?.status) {
-        this.status = saved.status;
-      }
-
-      if (!this.deadlineAt) {
-        this.deadlineAt = Date.now() + 2 * 60 * 60 * 1000;
-      }
-
-      if (!this.virtualNow) {
-        this.virtualNow = Date.now();
+      // если сбор был открыт, а время уже вышло — переводим в deadline_passed
+      if (this.status === 'open' && this.deadlineAt && Date.now() >= this.deadlineAt) {
+        this.applyDeadline();
       }
 
       this.persist();
@@ -145,8 +164,8 @@ export const useGatheringStore = defineStore('gathering', {
         pizzas: this.pizzas,
         participants: this.participants,
         currentUserId: this.currentUserId,
+        hostId: this.hostId,
         deadlineAt: this.deadlineAt,
-        virtualNow: this.virtualNow,
         status: this.status,
       };
 
@@ -171,50 +190,32 @@ export const useGatheringStore = defineStore('gathering', {
       this.persist();
     },
 
-    // ---- виртуальные часы ----
+    // ---- создание сбора (только хост) ----
 
-    tick(ms: number) {
-      if (this.status === 'closed') {
-        return;
+    createGathering(deadlineMinutes: number) {
+      if (!this.hostId || this.currentUserId !== this.hostId) {
+        return false;
       }
 
-      this.virtualNow += ms;
-
-      if (this.deadlineAt && this.virtualNow >= this.deadlineAt) {
-        this.virtualNow = this.deadlineAt;
-        this.closeGathering();
+      if (deadlineMinutes <= 0) {
+        return false;
       }
 
-      this.persist();
-    },
-
-    fastForwardToDeadline() {
-      if (!this.deadlineAt || this.status === 'closed') {
-        return;
-      }
-
-      this.virtualNow = this.deadlineAt;
-      this.closeGathering();
-      this.persist();
-    },
-
-    resetClock() {
-      this.virtualNow = Date.now();
-      this.deadlineAt = Date.now() + 2 * 60 * 60 * 1000;
+      this.pizzas = [];
+      this.deadlineAt = Date.now() + deadlineMinutes * 60 * 1000;
       this.status = 'open';
       this.persist();
+
+      return true;
     },
 
-    // ---- закрытие ----
+    // ---- дедлайн ----
 
-    closeGathering() {
-      if (this.status === 'closed') {
+    applyDeadline() {
+      if (this.status !== 'open') {
         return;
       }
 
-      // пицца невалидна (меньше min) → куски освобождаются, пицца остаётся в истории как cancelled
-      // для простоты: помечаем все невалидные пиццы как cancelled через флаг в slice? —
-      // нет, просто освободим их куски, а саму пиццу оставим с пустыми слотами
       const menu = useMenu();
 
       for (const pizza of this.pizzas) {
@@ -231,14 +232,64 @@ export const useGatheringStore = defineStore('gathering', {
         }
       }
 
-      this.status = 'closed';
+      this.status = 'deadline_passed';
       this.persist();
+    },
+
+    checkDeadline() {
+      if (this.status === 'open' && this.deadlineAt && Date.now() >= this.deadlineAt) {
+        this.applyDeadline();
+      }
+    },
+
+    // ---- закрытие сбора (только хост, только после дедлайна) ----
+
+    closeGathering() {
+      if (!this.isHost) {
+        return false;
+      }
+
+      if (this.status !== 'deadline_passed') {
+        return false;
+      }
+
+      this.pizzas = [];
+      this.deadlineAt = null;
+      this.status = 'archived';
+      this.persist();
+
+      return true;
+    },
+
+    // ---- демо-перемотка (двигает дедлайн в прошлое) ----
+
+    demoFastForward(ms: number) {
+      if (this.status !== 'open' || !this.deadlineAt) {
+        return;
+      }
+
+      this.deadlineAt -= ms;
+
+      if (Date.now() >= this.deadlineAt) {
+        this.applyDeadline();
+      }
+
+      this.persist();
+    },
+
+    demoToDeadline() {
+      if (this.status !== 'open') {
+        return;
+      }
+
+      this.deadlineAt = Date.now();
+      this.applyDeadline();
     },
 
     // ---- действия с кусками ----
 
     createPizza(halfAId: string, halfBId: string | null, ownerId: string, sliceIndices: number[]) {
-      if (this.status === 'closed' || !sliceIndices.length) {
+      if (this.status !== 'open' || !sliceIndices.length) {
         return null;
       }
 
@@ -274,7 +325,7 @@ export const useGatheringStore = defineStore('gathering', {
     },
 
     reserveSlice(pizzaId: string, sliceIndex: number, ownerId: string) {
-      if (this.status === 'closed') {
+      if (this.status !== 'open') {
         return false;
       }
 
@@ -298,7 +349,7 @@ export const useGatheringStore = defineStore('gathering', {
     },
 
     cancelSlice(pizzaId: string, sliceIndex: number, ownerId: string) {
-      if (this.status === 'closed') {
+      if (this.status !== 'open') {
         return false;
       }
 
@@ -327,7 +378,7 @@ export const useGatheringStore = defineStore('gathering', {
     },
 
     toggleAbandoned(pizzaId: string, sliceIndex: number, ownerId: string) {
-      if (this.status !== 'closed') {
+      if (this.status !== 'deadline_passed') {
         return false;
       }
 

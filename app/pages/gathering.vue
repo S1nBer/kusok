@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useGatheringStore } from '~/stores/gathering';
 import { useMenu } from '~/composables/useMenu';
 import { calculatePricing } from '~/utils/pricing';
@@ -15,6 +15,13 @@ const newHalfA = ref('');
 const newHalfB = ref('');
 const selectedSlices = ref<number[]>([]);
 
+// создание сбора
+const showCreateForm = ref(false);
+const createPreset = ref<number | 'custom'>(60);
+const createCustomMinutes = ref(45);
+
+let timer: ReturnType<typeof setInterval> | null = null;
+
 onMounted(() => {
   store.init();
 
@@ -24,7 +31,20 @@ onMounted(() => {
     return;
   }
 
-  activeTab.value = store.myPizzas.length > 0 ? 'mine' : 'all';
+  if (store.isOpen) {
+    activeTab.value = store.myPizzas.length > 0 ? 'mine' : 'all';
+  }
+
+  timer = setInterval(() => {
+    store.checkDeadline();
+  }, 1000);
+});
+
+onUnmounted(() => {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
 });
 
 watch(
@@ -34,7 +54,9 @@ watch(
       return;
     }
 
-    activeTab.value = store.myPizzas.length > 0 ? 'mine' : 'all';
+    if (store.isOpen) {
+      activeTab.value = store.myPizzas.length > 0 ? 'mine' : 'all';
+    }
   },
 );
 
@@ -55,8 +77,8 @@ const myTotal = computed(() => {
 });
 
 const deadlineLabel = computed(() => {
-  if (store.isClosed) {
-    return 'Сбор закрыт';
+  if (store.isDeadlinePassed) {
+    return 'Дедлайн прошёл — заказ оформлен';
   }
 
   return `До дедлайна: ${formatDuration(store.msLeft)}`;
@@ -89,7 +111,7 @@ function reservedCount(pizzaId: string) {
 }
 
 function badgeClass(count: number) {
-  if (store.isClosed) {
+  if (store.isDeadlinePassed) {
     return count >= menu.min_slices_to_order ? 'badge badge-ok' : 'badge badge-danger';
   }
 
@@ -97,7 +119,7 @@ function badgeClass(count: number) {
 }
 
 function badgeText(count: number) {
-  if (store.isClosed) {
+  if (store.isDeadlinePassed) {
     return count >= menu.min_slices_to_order ? `Заказано ${count}/8` : 'Отменена';
   }
 
@@ -129,7 +151,7 @@ function sliceClass(pizzaId: string, sliceIndex: number) {
 }
 
 function onSliceClick(pizzaId: string, sliceIndex: number) {
-  if (!store.currentUserId || store.isClosed) {
+  if (!store.currentUserId || !store.isOpen) {
     return;
   }
 
@@ -200,20 +222,36 @@ function toggleAbandonMine(pizzaId: string, sliceIndex: number) {
   store.toggleAbandoned(pizzaId, sliceIndex, store.currentUserId);
 }
 
-function onTick(ms: number) {
-  store.tick(ms);
+function openCreateForm() {
+  createPreset.value = 60;
+  createCustomMinutes.value = 45;
+  showCreateForm.value = true;
 }
 
-function fastForward() {
-  store.fastForwardToDeadline();
-}
+function submitCreate() {
+  const minutes = createPreset.value === 'custom' ? createCustomMinutes.value : createPreset.value;
 
-function resetDemo() {
-  if (typeof window !== 'undefined' && window.confirm('Сбросить сбор и время?')) {
-    store.resetClock();
-    store.pizzas = [];
-    store.persist();
+  if (minutes <= 0) {
+    return;
   }
+
+  store.createGathering(minutes);
+  showCreateForm.value = false;
+  activeTab.value = 'all';
+}
+
+function closeGathering() {
+  if (typeof window !== 'undefined' && window.confirm('Закрыть сбор? Данные пицц будут удалены.')) {
+    store.closeGathering();
+  }
+}
+
+function demoFastForward(ms: number) {
+  store.demoFastForward(ms);
+}
+
+function demoToDeadline() {
+  store.demoToDeadline();
 }
 </script>
 
@@ -227,202 +265,228 @@ function resetDemo() {
       </div>
     </div>
 
-    <!-- панель времени -->
-    <div class="card time-panel">
-      <div class="time-row">
-        <span class="muted">{{ deadlineLabel }}</span>
-        <span v-if="store.isClosed" class="badge badge-danger">Закрыт</span>
-      </div>
-      <div class="time-actions">
-        <button class="btn btn-small" :disabled="store.isClosed" @click="onTick(15 * 60 * 1000)">
-          +15 мин
+    <!-- СОСТОЯНИЕ: СБОРА НЕТ (archived) -->
+    <template v-if="store.isArchived">
+      <div class="card empty-state">
+        <p v-if="store.isHost" class="empty-title">Сбор закрыт. Можно создать новый.</p>
+        <p v-else class="empty-title">Сбор закрыт. Ждём, пока Аня создаст новый.</p>
+
+        <button v-if="store.isHost" class="btn btn-primary" @click="openCreateForm">
+          Создать сбор
         </button>
-        <button class="btn btn-small" :disabled="store.isClosed" @click="onTick(60 * 60 * 1000)">
-          +1 час
-        </button>
-        <button class="btn btn-small" :disabled="store.isClosed" @click="fastForward">
-          К дедлайну
-        </button>
-        <button class="btn btn-small" @click="resetDemo">Сброс демо</button>
       </div>
-    </div>
+    </template>
 
-    <!-- итог сбора -->
-    <div v-if="pricing.participants.length > 0" class="card summary-card">
-      <div class="summary-row">
-        <span class="muted">Валидных пицц</span>
-        <strong>{{ pricing.validPizzaCount }}</strong>
-      </div>
-      <div class="summary-row">
-        <span class="muted">Сумма пицц</span>
-        <span>{{ formatKopecks(pricing.subtotalKopecks) }}</span>
-      </div>
-      <div v-if="pricing.discountPercent > 0" class="summary-row">
-        <span class="muted">Скидка {{ pricing.discountPercent }}%</span>
-        <span class="summary-discount">−{{ formatKopecks(pricing.discountKopecks) }}</span>
-      </div>
-      <div v-if="pricing.deliveryTotalKopecks > 0" class="summary-row">
-        <span class="muted">Доставка</span>
-        <span>{{ formatKopecks(pricing.deliveryTotalKopecks) }}</span>
-      </div>
-      <div class="summary-row summary-total">
-        <span>Итого</span>
-        <strong>{{ formatKopecks(pricing.totalKopecks) }}</strong>
-      </div>
-    </div>
+    <!-- СОСТОЯНИЕ: СБОР ЕСТЬ (open или deadline_passed) -->
+    <template v-else>
+      <!-- панель времени -->
+      <div class="card time-panel">
+        <div class="time-row">
+          <span class="muted">{{ deadlineLabel }}</span>
+          <span v-if="store.isDeadlinePassed" class="badge badge-danger">Дедлайн</span>
+        </div>
 
-    <!-- моя сумма -->
-    <div v-if="myTotal" class="card my-total-card">
-      <div class="summary-row">
-        <strong>Ваша сумма</strong>
-        <strong>{{ formatKopecks(myTotal.totalKopecks) }}</strong>
+        <!-- демо-перемотка (только в open) -->
+        <div v-if="store.isOpen" class="time-actions">
+          <button class="btn btn-small" @click="demoFastForward(15 * 60 * 1000)">+15 мин</button>
+          <button class="btn btn-small" @click="demoFastForward(60 * 60 * 1000)">+1 час</button>
+          <button class="btn btn-small" @click="demoToDeadline">К дедлайну</button>
+        </div>
       </div>
-      <div class="summary-row">
-        <span class="muted">Куски</span>
-        <span>{{ formatKopecks(myTotal.slicesKopecks) }}</span>
-      </div>
-      <div v-if="myTotal.deliveryKopecks > 0" class="summary-row">
-        <span class="muted">Доставка</span>
-        <span>{{ formatKopecks(myTotal.deliveryKopecks) }}</span>
-      </div>
-      <div v-if="myTotal.roundingKopecks > 0" class="summary-row">
-        <span class="muted">Округление копеек</span>
-        <span>+{{ formatKopecks(myTotal.roundingKopecks) }}</span>
-      </div>
-    </div>
 
-    <div class="tabs">
-      <button class="tab" :class="{ active: activeTab === 'mine' }" @click="activeTab = 'mine'">
-        Мои куски
-      </button>
-      <button class="tab" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">
-        Все пиццы
-      </button>
-    </div>
-
-    <!-- ВКЛАДКА «ВСЕ ПИЦЦЫ» -->
-    <div v-if="activeTab === 'all'">
-      <button v-if="!store.isClosed" class="btn btn-primary add-btn" @click="openAddForm">
-        Добавить пиццу
-      </button>
-
-      <div v-if="store.activePizzas.length === 0" class="card">
-        <p class="muted" style="margin: 0">
-          Пока никто не забронировал куски. Добавьте первую пиццу.
+      <!-- после дедлайна: кнопка закрытия у хоста -->
+      <div v-if="store.isDeadlinePassed && store.isHost" class="card close-panel">
+        <p class="muted close-hint">
+          Заказ оформлен, суммы зафиксированы. Когда все разобрались — закройте сбор.
         </p>
+        <button class="btn btn-primary" @click="closeGathering">Закрыть сбор</button>
       </div>
 
-      <div v-for="pizza in store.activePizzas" :key="pizza.id" class="card pizza-card">
-        <div class="pizza-head">
-          <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
-          <span :class="badgeClass(reservedCount(pizza.id))">
-            {{ badgeText(reservedCount(pizza.id)) }}
-          </span>
+      <!-- итог сбора -->
+      <div v-if="pricing.participants.length > 0" class="card summary-card">
+        <div class="summary-row">
+          <span class="muted">Валидных пицц</span>
+          <strong>{{ pricing.validPizzaCount }}</strong>
+        </div>
+        <div class="summary-row">
+          <span class="muted">Сумма пицц</span>
+          <span>{{ formatKopecks(pricing.subtotalKopecks) }}</span>
+        </div>
+        <div v-if="pricing.discountPercent > 0" class="summary-row">
+          <span class="muted">Скидка {{ pricing.discountPercent }}%</span>
+          <span class="summary-discount">−{{ formatKopecks(pricing.discountKopecks) }}</span>
+        </div>
+        <div v-if="pricing.deliveryTotalKopecks > 0" class="summary-row">
+          <span class="muted">Доставка</span>
+          <span>{{ formatKopecks(pricing.deliveryTotalKopecks) }}</span>
+        </div>
+        <div class="summary-row summary-total">
+          <span>Итого</span>
+          <strong>{{ formatKopecks(pricing.totalKopecks) }}</strong>
+        </div>
+      </div>
+
+      <!-- моя сумма -->
+      <div v-if="myTotal" class="card my-total-card">
+        <div class="summary-row">
+          <strong>Ваша сумма</strong>
+          <strong>{{ formatKopecks(myTotal.totalKopecks) }}</strong>
+        </div>
+        <div class="summary-row">
+          <span class="muted">Куски</span>
+          <span>{{ formatKopecks(myTotal.slicesKopecks) }}</span>
+        </div>
+        <div v-if="myTotal.deliveryKopecks > 0" class="summary-row">
+          <span class="muted">Доставка</span>
+          <span>{{ formatKopecks(myTotal.deliveryKopecks) }}</span>
+        </div>
+        <div v-if="myTotal.roundingKopecks > 0" class="summary-row">
+          <span class="muted">Округление копеек</span>
+          <span>+{{ formatKopecks(myTotal.roundingKopecks) }}</span>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab" :class="{ active: activeTab === 'mine' }" @click="activeTab = 'mine'">
+          Мои куски
+        </button>
+        <button class="tab" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">
+          Все пиццы
+        </button>
+      </div>
+
+      <!-- ВКЛАДКА «ВСЕ ПИЦЦЫ» -->
+      <div v-if="activeTab === 'all'">
+        <button v-if="store.isOpen" class="btn btn-primary add-btn" @click="openAddForm">
+          Добавить пиццу
+        </button>
+
+        <div v-if="store.activePizzas.length === 0" class="card">
+          <p class="muted" style="margin: 0">
+            Пока никто не забронировал куски. Добавьте первую пиццу.
+          </p>
         </div>
 
-        <template v-if="pizza.halfB">
-          <div class="half-label">{{ findMenuPizza(pizza.halfA)?.name }}</div>
-          <div class="slices">
-            <div
-              v-for="slice in pizza.slices.filter((s) => s.half === 'A')"
-              :key="slice.id"
-              :class="sliceClass(pizza.id, slice.index)"
-              @click="onSliceClick(pizza.id, slice.index)"
-            >
-              {{
-                slice.status === 'reserved' || slice.status === 'abandoned' ? '✓' : slice.index + 1
-              }}
-            </div>
+        <div v-for="pizza in store.activePizzas" :key="pizza.id" class="card pizza-card">
+          <div class="pizza-head">
+            <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
+            <span :class="badgeClass(reservedCount(pizza.id))">
+              {{ badgeText(reservedCount(pizza.id)) }}
+            </span>
           </div>
-          <div class="half-label">{{ findMenuPizza(pizza.halfB)?.name }}</div>
-          <div class="slices">
-            <div
-              v-for="slice in pizza.slices.filter((s) => s.half === 'B')"
-              :key="slice.id"
-              :class="sliceClass(pizza.id, slice.index)"
-              @click="onSliceClick(pizza.id, slice.index)"
-            >
-              {{
-                slice.status === 'reserved' || slice.status === 'abandoned' ? '✓' : slice.index + 1
-              }}
+
+          <template v-if="pizza.halfB">
+            <div class="half-label">{{ findMenuPizza(pizza.halfA)?.name }}</div>
+            <div class="slices">
+              <div
+                v-for="slice in pizza.slices.filter((s) => s.half === 'A')"
+                :key="slice.id"
+                :class="sliceClass(pizza.id, slice.index)"
+                @click="onSliceClick(pizza.id, slice.index)"
+              >
+                {{
+                  slice.status === 'reserved' || slice.status === 'abandoned'
+                    ? '✓'
+                    : slice.index + 1
+                }}
+              </div>
             </div>
-          </div>
-        </template>
-        <template v-else>
-          <div class="slices">
-            <div
-              v-for="slice in pizza.slices"
-              :key="slice.id"
-              :class="sliceClass(pizza.id, slice.index)"
-              @click="onSliceClick(pizza.id, slice.index)"
-            >
-              {{
-                slice.status === 'reserved' || slice.status === 'abandoned' ? '✓' : slice.index + 1
-              }}
+            <div class="half-label">{{ findMenuPizza(pizza.halfB)?.name }}</div>
+            <div class="slices">
+              <div
+                v-for="slice in pizza.slices.filter((s) => s.half === 'B')"
+                :key="slice.id"
+                :class="sliceClass(pizza.id, slice.index)"
+                @click="onSliceClick(pizza.id, slice.index)"
+              >
+                {{
+                  slice.status === 'reserved' || slice.status === 'abandoned'
+                    ? '✓'
+                    : slice.index + 1
+                }}
+              </div>
             </div>
-          </div>
-        </template>
-      </div>
-    </div>
-
-    <!-- ВКЛАДКА «МОИ КУСКИ» -->
-    <div v-else>
-      <div v-if="store.myPizzas.length === 0" class="card">
-        <p class="muted" style="margin: 0">Вы пока не забронировали ни одного куска.</p>
-      </div>
-
-      <div v-for="pizza in store.myPizzas" :key="pizza.id" class="card pizza-card">
-        <div class="pizza-head">
-          <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
-          <span :class="badgeClass(reservedCount(pizza.id))">
-            {{ badgeText(reservedCount(pizza.id)) }}
-          </span>
-        </div>
-
-        <p class="muted my-slices-label">
-          Ваши куски:
-          <template
-            v-for="(slice, i) in pizza.slices.filter((s) => s.ownerId === store.currentUserId)"
-            :key="slice.id"
-          >
-            <span
-              >№{{ slice.index + 1
-              }}<span
-                v-if="i < pizza.slices.filter((s) => s.ownerId === store.currentUserId).length - 1"
-                >,
-              </span></span
-            >
           </template>
-        </p>
-
-        <div class="my-slice-actions">
-          <template
-            v-for="slice in pizza.slices.filter((s) => s.ownerId === store.currentUserId)"
-            :key="slice.id"
-          >
-            <button
-              v-if="!store.isClosed"
-              class="btn btn-small"
-              @click="cancelMine(pizza.id, slice.index)"
-            >
-              Отменить №{{ slice.index + 1 }}
-            </button>
-            <button
-              v-else
-              class="btn btn-small"
-              :class="slice.status === 'abandoned' ? 'btn-abandon-active' : 'btn-abandon'"
-              @click="toggleAbandonMine(pizza.id, slice.index)"
-            >
-              {{
-                slice.status === 'abandoned'
-                  ? `Передумал, заберу №${slice.index + 1}`
-                  : `Не смогу забрать №${slice.index + 1}`
-              }}
-            </button>
+          <template v-else>
+            <div class="slices">
+              <div
+                v-for="slice in pizza.slices"
+                :key="slice.id"
+                :class="sliceClass(pizza.id, slice.index)"
+                @click="onSliceClick(pizza.id, slice.index)"
+              >
+                {{
+                  slice.status === 'reserved' || slice.status === 'abandoned'
+                    ? '✓'
+                    : slice.index + 1
+                }}
+              </div>
+            </div>
           </template>
         </div>
       </div>
-    </div>
+
+      <!-- ВКЛАДКА «МОИ КУСКИ» -->
+      <div v-else>
+        <div v-if="store.myPizzas.length === 0" class="card">
+          <p class="muted" style="margin: 0">Вы пока не забронировали ни одного куска.</p>
+        </div>
+
+        <div v-for="pizza in store.myPizzas" :key="pizza.id" class="card pizza-card">
+          <div class="pizza-head">
+            <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
+            <span :class="badgeClass(reservedCount(pizza.id))">
+              {{ badgeText(reservedCount(pizza.id)) }}
+            </span>
+          </div>
+
+          <p class="muted my-slices-label">
+            Ваши куски:
+            <template
+              v-for="(slice, i) in pizza.slices.filter((s) => s.ownerId === store.currentUserId)"
+              :key="slice.id"
+            >
+              <span
+                >№{{ slice.index + 1
+                }}<span
+                  v-if="
+                    i < pizza.slices.filter((s) => s.ownerId === store.currentUserId).length - 1
+                  "
+                  >,
+                </span></span
+              >
+            </template>
+          </p>
+
+          <div class="my-slice-actions">
+            <template
+              v-for="slice in pizza.slices.filter((s) => s.ownerId === store.currentUserId)"
+              :key="slice.id"
+            >
+              <button
+                v-if="store.isOpen"
+                class="btn btn-small"
+                @click="cancelMine(pizza.id, slice.index)"
+              >
+                Отменить №{{ slice.index + 1 }}
+              </button>
+              <button
+                v-else
+                class="btn btn-small"
+                :class="slice.status === 'abandoned' ? 'btn-abandon-active' : 'btn-abandon'"
+                @click="toggleAbandonMine(pizza.id, slice.index)"
+              >
+                {{
+                  slice.status === 'abandoned'
+                    ? `Передумал, заберу №${slice.index + 1}`
+                    : `Не смогу забрать №${slice.index + 1}`
+                }}
+              </button>
+            </template>
+          </div>
+        </div>
+      </div>
+    </template>
 
     <!-- ФОРМА ДОБАВЛЕНИЯ ПИЦЦЫ -->
     <div v-if="showAddForm" class="modal-backdrop">
@@ -470,6 +534,36 @@ function resetDemo() {
         </div>
       </div>
     </div>
+
+    <!-- ФОРМА СОЗДАНИЯ СБОРА -->
+    <div v-if="showCreateForm" class="modal-backdrop">
+      <div class="card modal-card">
+        <h2 class="modal-title">Новый сбор</h2>
+
+        <label class="muted">Дедлайн</label>
+        <select v-model="createPreset" class="input field-gap">
+          <option :value="15">15 минут</option>
+          <option :value="60">1 час</option>
+          <option :value="120">2 часа</option>
+          <option value="custom">Своё время</option>
+        </select>
+
+        <template v-if="createPreset === 'custom'">
+          <label class="muted">Минут до дедлайна</label>
+          <input
+            v-model.number="createCustomMinutes"
+            type="number"
+            min="1"
+            class="input field-gap"
+          />
+        </template>
+
+        <div class="modal-actions">
+          <button class="btn" @click="showCreateForm = false">Отмена</button>
+          <button class="btn btn-primary" @click="submitCreate">Создать</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -478,6 +572,16 @@ function resetDemo() {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 32px 16px;
+}
+
+.empty-title {
+  margin: 0 0 16px;
+  font-size: 16px;
 }
 
 .time-panel {
@@ -510,6 +614,15 @@ function resetDemo() {
 .btn-abandon-active {
   border-color: var(--ok);
   color: var(--ok);
+}
+
+.close-panel {
+  margin-bottom: 12px;
+  border-color: var(--primary);
+}
+
+.close-hint {
+  margin: 0 0 10px;
 }
 
 .summary-card {
