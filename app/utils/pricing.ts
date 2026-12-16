@@ -1,5 +1,6 @@
-import type { Pizza, Slice } from '~/stores/gathering.store';
-import type { Menu } from '~/composables/useMenu';
+import type { Pizza } from '~/types/gathering.types';
+import type { Menu } from '~/types/menu.types';
+import type { ParticipantTotal, PricingResult } from '~/types/pricing.types';
 
 export interface PricingInput {
   pizzas: Pizza[];
@@ -7,12 +8,9 @@ export interface PricingInput {
   participantOrder: string[];
 }
 
-export interface ParticipantTotal {
+export interface PendingTotal {
   participantId: string;
   slicesKopecks: number;
-  deliveryKopecks: number;
-  roundingKopecks: number;
-  totalKopecks: number;
 }
 
 export interface PizzaBreakdown {
@@ -21,19 +19,6 @@ export interface PizzaBreakdown {
   reservedCount: number;
   isValid: boolean;
   slicePriceKopecks: Record<string, number>;
-}
-
-export interface PricingResult {
-  pizzas: PizzaBreakdown[];
-  validPizzaCount: number;
-  discountPercent: number;
-  subtotalKopecks: number;
-  discountKopecks: number;
-  deliveryTotalKopecks: number;
-  deliveryParticipants: string[];
-  deliveryPerParticipantKopecks: number;
-  participants: ParticipantTotal[];
-  totalKopecks: number;
 }
 
 const toKopecks = (rub: number) => {
@@ -243,8 +228,48 @@ export function calculatePricing(input: PricingInput): PricingResult {
 
   const totalKopecks = participants.reduce((sum, p) => sum + p.totalKopecks, 0);
 
+  // предварительные суммы по невалидным пиццам (недобор) — для UI-подсказки
+  const pendingMap = new Map<string, number>();
+
+  for (const pizza of pizzas) {
+    const breakdown = breakdowns.find((b) => b.pizzaId === pizza.id);
+
+    if (!breakdown || breakdown.isValid) {
+      continue;
+    }
+
+    const reserved = pizza.slices.filter(isOccupied);
+
+    if (!reserved.length) {
+      continue;
+    }
+
+    const price = pizzaPriceKopecks(pizza, menu);
+    const nominalSum = reserved.reduce((sum, s) => sum + nominalSliceKopecks(pizza, s, menu), 0);
+    const coefficient = nominalSum > 0 ? price / nominalSum : 1;
+
+    for (const s of reserved) {
+      if (!s.ownerId) {
+        continue;
+      }
+
+      const nominal = nominalSliceKopecks(pizza, s, menu);
+      const share = Math.round(nominal * coefficient);
+
+      pendingMap.set(s.ownerId, (pendingMap.get(s.ownerId) ?? 0) + share);
+    }
+  }
+
+  const pendingTotals: PendingTotal[] = [...pendingMap.entries()].map(
+    ([participantId, slicesKopecks]) => ({
+      participantId,
+      slicesKopecks,
+    }),
+  );
+
   return {
     pizzas: breakdowns,
+    pendingTotals: pendingTotals,
     validPizzaCount: validCount,
     discountPercent,
     subtotalKopecks,

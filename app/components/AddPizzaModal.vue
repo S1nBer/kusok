@@ -1,7 +1,4 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { useMenu } from '~/composables/useMenu';
-
 interface Props {
   open: boolean;
 }

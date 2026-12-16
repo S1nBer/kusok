@@ -1,31 +1,6 @@
-import { defineStore } from 'pinia';
-import { usePeople, type Person } from '~/composables/usePeople';
-
-export type SliceStatus = 'free' | 'reserved' | 'abandoned';
-export type GatheringStatus = 'open' | 'deadline_passed' | 'archived';
-
-export interface Slice {
-  id: string;
-  index: number;
-  half: 'A' | 'B';
-  status: SliceStatus;
-  ownerId: string | null;
-}
-
-export interface Pizza {
-  id: string;
-  halfA: string;
-  halfB: string | null;
-  slices: Slice[];
-  createdAt: number;
-}
-
-export interface Notification {
-  id: string;
-  type: 'warn' | 'info';
-  text: string;
-  createdAt: number;
-}
+import { usePeople } from '~/composables/usePeople';
+import type { Notification, Pizza, GatheringStatus } from '~/types/gathering.types';
+import type { Person } from '~/types/people.types';
 
 interface State {
   pizzas: Pizza[];

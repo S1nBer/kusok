@@ -1,6 +1,3 @@
-import type { useGatheringStore } from '~/stores/gathering.store';
-import { useMenu } from '~/composables/useMenu';
-
 type Store = ReturnType<typeof useGatheringStore>;
 
 export function createGathering(store: Store, deadlineMinutes: number): boolean {

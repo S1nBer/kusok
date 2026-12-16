@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import type { Pizza, Slice } from '~/stores/gathering.store';
-import { useMenu } from '~/composables/useMenu';
+import type { Pizza } from '~/types/gathering.types';
 
 interface Props {
   open: boolean;
@@ -80,8 +78,7 @@ const draftSlices = computed(() => {
 });
 
 const reservedCount = computed(() => {
-  return draftSlices.value.filter((s) => s.status === 'reserved' || s.status === 'abandoned')
-    .length;
+  return draftSlices.value.filter((s) => isOccupied(s)).length;
 });
 
 const hasChanges = computed(() => {

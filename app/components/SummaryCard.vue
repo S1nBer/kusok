@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { PricingResult, ParticipantTotal } from '~/utils/pricing';
-import { formatKopecks } from '~/utils/format';
+import type { PricingResult, ParticipantTotal } from '~/types/pricing.types';
 
 interface Props {
   pricing: PricingResult;
   myTotal: ParticipantTotal | null;
+  myPending: { slicesKopecks: number } | null;
   validPizzasLabel: string;
   pizzasSumLabel: string;
 }
@@ -54,6 +54,17 @@ defineProps<Props>();
       <span>+{{ formatKopecks(myTotal.roundingKopecks) }}</span>
     </div>
   </div>
+
+  <div v-if="myPending && !myTotal" class="card pending-card">
+    <div class="summary-row">
+      <strong>Предварительно</strong>
+      <strong>{{ formatKopecks(myPending.slicesKopecks) }}</strong>
+    </div>
+    <p class="muted pending-hint">
+      Пицца(ы) с вашими кусками пока не набирается (нужно 6 из 8). Если не добрать до дедлайна —
+      заказ не поедет, деньги не списываются.
+    </p>
+  </div>
 </template>
 
 <style scoped>
@@ -81,5 +92,15 @@ defineProps<Props>();
 .my-total-card {
   margin-bottom: 12px;
   border-color: var(--primary);
+}
+
+.pending-card {
+  margin-bottom: 12px;
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.pending-hint {
+  margin: 6px 0 0;
 }
 </style>

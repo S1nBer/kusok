@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { Pizza } from '~/stores/gathering.store';
-import { useMenu } from '~/composables/useMenu';
+import type { Pizza } from '~/types/gathering.types';
 
 interface Props {
   pizza: Pizza;
@@ -47,8 +45,7 @@ const isVegetarian = computed(() => {
 });
 
 const reservedCount = computed(() => {
-  return props.pizza.slices.filter((s) => s.status === 'reserved' || s.status === 'abandoned')
-    .length;
+  return props.pizza.slices.filter((s) => isOccupied(s)).length;
 });
 
 const badgeClass = computed(() => {

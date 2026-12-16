@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Notification } from '~/stores/gathering.store';
+import type { Notification } from '~/types/gathering.types';
 
 interface Props {
   notifications: Notification[];

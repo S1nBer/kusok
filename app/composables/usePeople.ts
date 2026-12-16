@@ -1,10 +1,5 @@
 import people from '~/data/people.json';
-
-export interface Person {
-  id: string;
-  name: string;
-  note?: string;
-}
+import type { Person } from '~/types/people.types';
 
 export function usePeople() {
   const all = people as Person[];

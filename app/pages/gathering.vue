@@ -1,9 +1,4 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
-import { useGatheringStore } from '~/stores/gathering.store';
-import { useMenu } from '~/composables/useMenu';
-import { calculatePricing } from '~/utils/pricing';
-import { formatDuration } from '~/utils/format';
 import {
   createGathering,
   checkDeadline,
@@ -131,6 +126,14 @@ const anyModalOpen = computed(() => {
   return (
     showAddForm.value || showCreateForm.value || confirmState.value.open || !!selectedPizzaId.value
   );
+});
+
+const myPending = computed(() => {
+  if (!store.currentUserId) {
+    return null;
+  }
+
+  return pricing.value.pendingTotals.find((p) => p.participantId === store.currentUserId) ?? null;
 });
 
 useBodyScrollLock(() => anyModalOpen.value);
@@ -338,6 +341,7 @@ function onDemoToDeadline() {
       <SummaryCard
         :pricing="pricing"
         :my-total="myTotal"
+        :my-pending="myPending"
         :valid-pizzas-label="validPizzasLabel"
         :pizzas-sum-label="pizzasSumLabel"
       />

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { Slice } from '~/stores/gathering.store';
+import type { Slice } from '~/types/gathering.types';
 
 interface Props {
   slices: Slice[];
@@ -9,7 +8,6 @@ interface Props {
   interactive?: boolean;
   showNumbers?: boolean;
   size?: number;
-  /** подписи половин: если заданы, показываем снаружи/в легенде */
 }
 
 const props = withDefaults(defineProps<Props>(), {
