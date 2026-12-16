@@ -14,6 +14,7 @@ const showAddForm = ref(false);
 const newHalfA = ref('');
 const newHalfB = ref('');
 const selectedSlices = ref<number[]>([]);
+const selectedPizzaId = ref<string | null>(null);
 
 // создание сбора
 const showCreateForm = ref(false);
@@ -130,6 +131,34 @@ const secondHalfOptions = computed(() => {
   return menu.pizzas.filter((p) => p.half_allowed);
 });
 
+const selectedPizza = computed(() => {
+  if (!selectedPizzaId.value) {
+    return null;
+  }
+
+  return store.pizzas.find((p) => p.id === selectedPizzaId.value) ?? null;
+});
+
+const previewSlices = computed(() => {
+  const halfB = newHalfB.value && newHalfB.value !== newHalfA.value ? newHalfB.value : null;
+
+  return Array.from({ length: 8 }, (_, i) => ({
+    id: `preview_s${i}`,
+    index: i,
+    half: (halfB && i >= 4 ? 'B' : 'A') as 'A' | 'B',
+    status: 'free' as const,
+    ownerId: null,
+  }));
+});
+
+const validPizzasLabel = computed(() => {
+  return store.isDeadlinePassed ? 'Пицц в заказе' : 'Пицц набирается';
+});
+
+const pizzasSumLabel = computed(() => {
+  return store.isDeadlinePassed ? 'Стоимость заказа' : 'Сумма набранных пицц';
+});
+
 function logout() {
   store.logout();
   router.push('/');
@@ -153,7 +182,7 @@ function reservedCount(pizzaId: string) {
     return 0;
   }
 
-  return p.slices.filter((s) => s.status === 'reserved').length;
+  return p.slices.filter((s) => isOccupied(s)).length;
 }
 
 function badgeClass(count: number) {
@@ -169,55 +198,7 @@ function badgeText(count: number) {
     return count >= menu.min_slices_to_order ? `Заказано ${count}/8` : 'Отменена';
   }
 
-  return count >= menu.min_slices_to_order ? `Добор ${count}/6` : `Недобор ${count}/6`;
-}
-
-function sliceClass(pizzaId: string, sliceIndex: number) {
-  const pizza = store.pizzas.find((p) => p.id === pizzaId);
-
-  if (!pizza) {
-    return 'slice';
-  }
-
-  const slice = pizza.slices.find((s) => s.index === sliceIndex);
-
-  if (!slice) {
-    return 'slice';
-  }
-
-  if (slice.status === 'reserved') {
-    return 'slice slice-reserved';
-  }
-
-  if (slice.status === 'abandoned') {
-    return 'slice slice-abandoned';
-  }
-
-  return 'slice';
-}
-
-function onSliceClick(pizzaId: string, sliceIndex: number) {
-  if (!store.currentUserId || !store.isOpen) {
-    return;
-  }
-
-  const pizza = store.pizzas.find((p) => p.id === pizzaId);
-
-  if (!pizza) {
-    return;
-  }
-
-  const slice = pizza.slices.find((s) => s.index === sliceIndex);
-
-  if (!slice) {
-    return;
-  }
-
-  if (slice.status === 'free') {
-    store.reserveSlice(pizzaId, sliceIndex, store.currentUserId);
-  } else if (slice.ownerId === store.currentUserId) {
-    store.cancelSlice(pizzaId, sliceIndex, store.currentUserId);
-  }
+  return count >= menu.min_slices_to_order ? `Добор ${count}/8` : `Недобор ${count}/8`;
 }
 
 function toggleSliceSelection(index: number) {
@@ -313,9 +294,17 @@ function submitCreate() {
 }
 
 function closeGathering() {
-  if (typeof window !== 'undefined' && window.confirm('Закрыть сбор? Данные пицц будут удалены.')) {
-    store.closeGathering();
-  }
+  askConfirm(
+    {
+      title: 'Закрыть сбор?',
+      text: 'Заказ оформлен, суммы зафиксированы. После закрытия данные пицц будут удалены, и можно будет создать новый сбор.',
+      confirmText: 'Закрыть сбор',
+      danger: true,
+    },
+    () => {
+      store.closeGathering();
+    },
+  );
 }
 
 function demoFastForward(ms: number) {
@@ -355,6 +344,32 @@ function onUserSelect(id: string) {
   }
 
   store.login(id);
+}
+
+function openPizzaModal(pizzaId: string) {
+  selectedPizzaId.value = pizzaId;
+}
+
+function closePizzaModal() {
+  selectedPizzaId.value = null;
+}
+
+function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[]) {
+  if (!selectedPizzaId.value || !store.currentUserId) {
+    return;
+  }
+
+  const pizzaId = selectedPizzaId.value;
+
+  for (const c of changes) {
+    if (c.action === 'reserve') {
+      store.reserveSlice(pizzaId, c.index, store.currentUserId);
+    } else if (c.action === 'cancel') {
+      store.cancelSlice(pizzaId, c.index, store.currentUserId);
+    }
+  }
+
+  selectedPizzaId.value = null;
 }
 </script>
 
@@ -426,13 +441,14 @@ function onUserSelect(id: string) {
       </div>
 
       <!-- итог сбора -->
+      <!-- итог сбора -->
       <div v-if="pricing.participants.length > 0" class="card summary-card">
         <div class="summary-row">
-          <span class="muted">Валидных пицц</span>
+          <span class="muted">{{ validPizzasLabel }}</span>
           <strong>{{ pricing.validPizzaCount }}</strong>
         </div>
         <div class="summary-row">
-          <span class="muted">Сумма пицц</span>
+          <span class="muted">{{ pizzasSumLabel }}</span>
           <span>{{ formatKopecks(pricing.subtotalKopecks) }}</span>
         </div>
         <div v-if="pricing.discountPercent > 0" class="summary-row">
@@ -490,7 +506,12 @@ function onUserSelect(id: string) {
           </p>
         </div>
 
-        <div v-for="pizza in store.activePizzas" :key="pizza.id" class="card pizza-card">
+        <div
+          v-for="pizza in store.activePizzas"
+          :key="pizza.id"
+          class="card pizza-card pizza-card-clickable"
+          @click="openPizzaModal(pizza.id)"
+        >
           <div class="pizza-head">
             <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
             <span :class="badgeClass(reservedCount(pizza.id))">
@@ -498,54 +519,21 @@ function onUserSelect(id: string) {
             </span>
           </div>
 
-          <template v-if="pizza.halfB">
-            <div class="half-label">{{ findMenuPizza(pizza.halfA)?.name }}</div>
-            <div class="slices">
-              <div
-                v-for="slice in pizza.slices.filter((s) => s.half === 'A')"
-                :key="slice.id"
-                :class="sliceClass(pizza.id, slice.index)"
-                @click="onSliceClick(pizza.id, slice.index)"
-              >
-                {{
-                  slice.status === 'reserved' || slice.status === 'abandoned'
-                    ? '✓'
-                    : slice.index + 1
-                }}
-              </div>
+          <div class="pizza-preview">
+            <PizzaCircle
+              :slices="pizza.slices"
+              :current-user-id="store.currentUserId"
+              :interactive="false"
+              :show-numbers="false"
+              :size="88"
+            />
+            <div class="pizza-meta">
+              <span class="muted">Занято {{ reservedCount(pizza.id) }} из 8</span>
+              <span v-if="store.isOpen" class="pizza-open-hint">
+                Нажмите, чтобы выбрать куски
+              </span>
             </div>
-            <div class="half-label">{{ findMenuPizza(pizza.halfB)?.name }}</div>
-            <div class="slices">
-              <div
-                v-for="slice in pizza.slices.filter((s) => s.half === 'B')"
-                :key="slice.id"
-                :class="sliceClass(pizza.id, slice.index)"
-                @click="onSliceClick(pizza.id, slice.index)"
-              >
-                {{
-                  slice.status === 'reserved' || slice.status === 'abandoned'
-                    ? '✓'
-                    : slice.index + 1
-                }}
-              </div>
-            </div>
-          </template>
-          <template v-else>
-            <div class="slices">
-              <div
-                v-for="slice in pizza.slices"
-                :key="slice.id"
-                :class="sliceClass(pizza.id, slice.index)"
-                @click="onSliceClick(pizza.id, slice.index)"
-              >
-                {{
-                  slice.status === 'reserved' || slice.status === 'abandoned'
-                    ? '✓'
-                    : slice.index + 1
-                }}
-              </div>
-            </div>
-          </template>
+          </div>
         </div>
       </div>
 
@@ -556,30 +544,43 @@ function onUserSelect(id: string) {
         </div>
 
         <div v-for="pizza in store.myPizzas" :key="pizza.id" class="card pizza-card">
-          <div class="pizza-head">
+          <div class="pizza-head" @click="openPizzaModal(pizza.id)">
             <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
             <span :class="badgeClass(reservedCount(pizza.id))">
               {{ badgeText(reservedCount(pizza.id)) }}
             </span>
           </div>
 
-          <p class="muted my-slices-label">
-            Ваши куски:
-            <template
-              v-for="(slice, i) in pizza.slices.filter((s) => s.ownerId === store.currentUserId)"
-              :key="slice.id"
-            >
-              <span
-                >№{{ slice.index + 1
-                }}<span
-                  v-if="
-                    i < pizza.slices.filter((s) => s.ownerId === store.currentUserId).length - 1
-                  "
-                  >,
-                </span></span
-              >
-            </template>
-          </p>
+          <div class="pizza-preview pizza-preview-clickable" @click="openPizzaModal(pizza.id)">
+            <PizzaCircle
+              :slices="pizza.slices"
+              :current-user-id="store.currentUserId"
+              :interactive="false"
+              :show-numbers="false"
+              :size="88"
+            />
+            <div class="pizza-meta">
+              <span class="muted my-slices-label">
+                Ваши куски:
+                <template
+                  v-for="(slice, i) in pizza.slices.filter(
+                    (s) => s.ownerId === store.currentUserId,
+                  )"
+                  :key="slice.id"
+                >
+                  <span
+                    >№{{ slice.index + 1
+                    }}<span
+                      v-if="
+                        i < pizza.slices.filter((s) => s.ownerId === store.currentUserId).length - 1
+                      "
+                      >,
+                    </span></span
+                  >
+                </template>
+              </span>
+            </div>
+          </div>
 
           <div class="my-slice-actions">
             <template
@@ -638,45 +639,28 @@ function onUserSelect(id: string) {
 
         <p class="muted slices-hint">Выберите свои куски:</p>
 
-        <template v-if="newHalfB && newHalfA !== newHalfB">
-          <div class="half-label">{{ findMenuPizza(newHalfA)?.name }} (половина A)</div>
-          <div class="slices" style="margin-bottom: 6px">
-            <div
-              v-for="i in 4"
-              :key="i - 1"
-              class="slice"
-              :class="{ 'slice-reserved': selectedSlices.includes(i - 1) }"
-              @click="toggleSliceSelection(i - 1)"
-            >
-              {{ i }}
-            </div>
-          </div>
-          <div class="half-label">{{ findMenuPizza(newHalfB)?.name }} (половина B)</div>
-          <div class="slices">
-            <div
-              v-for="i in 4"
-              :key="i + 3"
-              class="slice"
-              :class="{ 'slice-reserved': selectedSlices.includes(i + 3) }"
-              @click="toggleSliceSelection(i + 3)"
-            >
-              {{ i + 4 }}
-            </div>
-          </div>
-        </template>
-        <template v-else>
-          <div class="slices">
-            <div
-              v-for="i in 8"
-              :key="i - 1"
-              class="slice"
-              :class="{ 'slice-reserved': selectedSlices.includes(i - 1) }"
-              @click="toggleSliceSelection(i - 1)"
-            >
-              {{ i }}
-            </div>
-          </div>
-        </template>
+        <div class="circle-wrap">
+          <PizzaCircle
+            :slices="previewSlices"
+            :selected-indices="selectedSlices"
+            :interactive="true"
+            :size="240"
+            @select="toggleSliceSelection"
+          />
+        </div>
+
+        <div class="chip-row">
+          <button
+            v-for="i in 8"
+            :key="i - 1"
+            type="button"
+            class="chip"
+            :class="{ 'chip-selected': selectedSlices.includes(i - 1) }"
+            @click="toggleSliceSelection(i - 1)"
+          >
+            {{ i }}
+          </button>
+        </div>
 
         <div class="modal-actions">
           <button class="btn" @click="showAddForm = false">Отмена</button>
@@ -731,6 +715,15 @@ function onUserSelect(id: string) {
       :danger="confirmState.danger"
       @confirm="onConfirmOk"
       @cancel="onConfirmCancel"
+    />
+
+    <PizzaModal
+      :open="!!selectedPizzaId"
+      :pizza="selectedPizza"
+      :current-user-id="store.currentUserId"
+      :can-edit="store.isOpen"
+      @close="closePizzaModal"
+      @save="onPizzaSave"
     />
   </div>
 </template>
@@ -834,29 +827,10 @@ function onUserSelect(id: string) {
   margin-bottom: 8px;
 }
 
-.my-slices-label {
-  margin: 0 0 6px;
-}
-
 .my-slice-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.slice {
-  cursor: pointer;
-}
-
-.slice-reserved {
-  background: var(--ok-bg);
-  border-color: var(--ok);
-}
-
-.slice-abandoned {
-  background: var(--danger-bg);
-  border-color: var(--danger);
-  cursor: default;
 }
 
 .modal-backdrop {
@@ -930,5 +904,74 @@ function onUserSelect(id: string) {
   width: auto;
   padding: 6px 10px;
   font-size: 13px;
+}
+
+.circle-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0 12px;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  margin: 0 0 16px;
+}
+
+.chip {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--slice-free-border);
+  background: var(--slice-free);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.chip-selected {
+  background: var(--slice-selected);
+  border-color: var(--slice-selected-border);
+  color: #fff;
+}
+
+.pizza-card-clickable {
+  cursor: pointer;
+  transition:
+    box-shadow 0.15s ease,
+    transform 0.1s ease;
+}
+
+.pizza-card-clickable:hover {
+  box-shadow: var(--shadow-lg);
+}
+
+.pizza-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.pizza-preview-clickable {
+  cursor: pointer;
+}
+
+.pizza-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pizza-open-hint {
+  font-size: 12px;
+  color: var(--primary);
+  font-weight: 500;
 }
 </style>
