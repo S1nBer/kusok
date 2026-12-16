@@ -78,7 +78,13 @@ watch(
   },
 );
 
+watch(newHalfA, () => {
+  selectedSlices.value = [];
+});
+
 watch(newHalfB, (val) => {
+  selectedSlices.value = [];
+
   if (val && !newHalfA.value) {
     return;
   }
@@ -88,7 +94,6 @@ watch(newHalfB, (val) => {
 
     if (a && !a.half_allowed) {
       newHalfA.value = '';
-      selectedSlices.value = [];
     }
   }
 });
@@ -158,6 +163,14 @@ const validPizzasLabel = computed(() => {
 const pizzasSumLabel = computed(() => {
   return store.isDeadlinePassed ? 'Стоимость заказа' : 'Сумма набранных пицц';
 });
+
+const anyModalOpen = computed(() => {
+  return (
+    showAddForm.value || showCreateForm.value || confirmState.value.open || !!selectedPizzaId.value
+  );
+});
+
+useBodyScrollLock(() => anyModalOpen.value);
 
 function logout() {
   store.logout();
@@ -371,6 +384,21 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
 
   selectedPizzaId.value = null;
 }
+
+function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
+  const a = findMenuPizza(halfA);
+  const b = halfB ? findMenuPizza(halfB) : null;
+
+  if (!a) {
+    return false;
+  }
+
+  if (!b || halfA === halfB) {
+    return a.vegetarian;
+  }
+
+  return a.vegetarian && b.vegetarian;
+}
 </script>
 
 <template>
@@ -513,7 +541,16 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
           @click="openPizzaModal(pizza.id)"
         >
           <div class="pizza-head">
-            <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
+            <strong class="pizza-title">
+              {{ pizzaTitle(pizza.halfA, pizza.halfB) }}
+              <span
+                v-if="isVegetarianPizza(pizza.halfA, pizza.halfB)"
+                class="veg-icon"
+                title="Вегетарианская"
+              >
+                🌿
+              </span>
+            </strong>
             <span :class="badgeClass(reservedCount(pizza.id))">
               {{ badgeText(reservedCount(pizza.id)) }}
             </span>
@@ -545,7 +582,16 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
 
         <div v-for="pizza in store.myPizzas" :key="pizza.id" class="card pizza-card">
           <div class="pizza-head" @click="openPizzaModal(pizza.id)">
-            <strong>{{ pizzaTitle(pizza.halfA, pizza.halfB) }}</strong>
+            <strong class="pizza-title">
+              {{ pizzaTitle(pizza.halfA, pizza.halfB) }}
+              <span
+                v-if="isVegetarianPizza(pizza.halfA, pizza.halfB)"
+                class="veg-icon"
+                title="Вегетарианская"
+              >
+                🌿
+              </span>
+            </strong>
             <span :class="badgeClass(reservedCount(pizza.id))">
               {{ badgeText(reservedCount(pizza.id)) }}
             </span>
@@ -621,7 +667,9 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
         <select v-model="newHalfA" class="input field-gap">
           <option value="">— выберите —</option>
           <option v-for="p in firstHalfOptions" :key="p.id" :value="p.id">
-            {{ p.name }} — {{ halfPrice(p) }} ₽{{ p.half_allowed ? '/половина' : ' (целиком)' }}
+            {{ p.name }}{{ p.vegetarian ? ' 🌿' : '' }} — {{ halfPrice(p) }} ₽{{
+              p.half_allowed ? '/половина' : ' (целиком)'
+            }}
           </option>
         </select>
 
@@ -629,7 +677,7 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
         <select v-model="newHalfB" class="input field-gap" :disabled="!newHalfA">
           <option value="">— целая пицца —</option>
           <option v-for="p in secondHalfOptions" :key="p.id" :value="p.id">
-            {{ p.name }} — {{ halfPrice(p) }} ₽/половина
+            {{ p.name }}{{ p.vegetarian ? ' 🌿' : '' }} — {{ halfPrice(p) }} ₽/половина
           </option>
         </select>
 
@@ -973,5 +1021,29 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
   font-size: 12px;
   color: var(--primary);
   font-weight: 500;
+}
+
+.pizza-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.veg-icon {
+  font-size: 13px;
+  cursor: help;
+  filter: saturate(0.9);
+}
+
+@media (max-width: 480px) {
+  .chip {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
+
+  .chip-row {
+    gap: 4px;
+  }
 }
 </style>
