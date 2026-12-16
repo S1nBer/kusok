@@ -20,6 +20,22 @@ const showCreateForm = ref(false);
 const createPreset = ref<number | 'custom'>(60);
 const createCustomMinutes = ref(45);
 
+const now = ref(Date.now());
+
+const confirmState = ref<{
+  open: boolean;
+  title: string;
+  text: string;
+  confirmText?: string;
+  danger?: boolean;
+  onConfirm: (() => void) | null;
+}>({
+  open: false,
+  title: '',
+  text: '',
+  onConfirm: null,
+});
+
 let timer: ReturnType<typeof setInterval> | null = null;
 
 onMounted(() => {
@@ -36,6 +52,7 @@ onMounted(() => {
   }
 
   timer = setInterval(() => {
+    now.value = Date.now();
     store.checkDeadline();
   }, 1000);
 });
@@ -60,6 +77,21 @@ watch(
   },
 );
 
+watch(newHalfB, (val) => {
+  if (val && !newHalfA.value) {
+    return;
+  }
+
+  if (val && newHalfA.value) {
+    const a = menu.pizzas.find((p) => p.id === newHalfA.value);
+
+    if (a && !a.half_allowed) {
+      newHalfA.value = '';
+      selectedSlices.value = [];
+    }
+  }
+});
+
 const pricing = computed(() => {
   return calculatePricing({
     pizzas: store.pizzas,
@@ -81,7 +113,21 @@ const deadlineLabel = computed(() => {
     return 'Дедлайн прошёл — заказ оформлен';
   }
 
-  return `До дедлайна: ${formatDuration(store.msLeft)}`;
+  const msLeft = store.deadlineAt ? Math.max(0, store.deadlineAt - now.value) : 0;
+
+  return `До дедлайна: ${formatDuration(msLeft)}`;
+});
+
+const firstHalfOptions = computed(() => {
+  if (newHalfB.value) {
+    return menu.pizzas.filter((p) => p.half_allowed);
+  }
+
+  return menu.pizzas;
+});
+
+const secondHalfOptions = computed(() => {
+  return menu.pizzas.filter((p) => p.half_allowed);
 });
 
 function logout() {
@@ -211,6 +257,32 @@ function cancelMine(pizzaId: string, sliceIndex: number) {
     return;
   }
 
+  const pizza = store.pizzas.find((p) => p.id === pizzaId);
+
+  if (!pizza) {
+    return;
+  }
+
+  const reserved = pizza.slices.filter((s) => s.status === 'reserved').length;
+  const wasValid = reserved >= menu.min_slices_to_order;
+  const willBeValid = reserved - 1 >= menu.min_slices_to_order;
+
+  if (wasValid && !willBeValid) {
+    askConfirm(
+      {
+        title: 'Отменить кусок?',
+        text: `После отмены в пицце останется ${reserved - 1}/${menu.min_slices_to_order} кусков — она не поедет, если не добрать.`,
+        confirmText: 'Отменить кусок',
+        danger: true,
+      },
+      () => {
+        store.cancelSlice(pizzaId, sliceIndex, store.currentUserId!);
+      },
+    );
+
+    return;
+  }
+
   store.cancelSlice(pizzaId, sliceIndex, store.currentUserId);
 }
 
@@ -253,6 +325,37 @@ function demoFastForward(ms: number) {
 function demoToDeadline() {
   store.demoToDeadline();
 }
+
+function halfPrice(p: { price: number }) {
+  return Math.round(p.price / 2);
+}
+
+function askConfirm(
+  opts: { title: string; text: string; confirmText?: string; danger?: boolean },
+  onConfirm: () => void,
+) {
+  confirmState.value = { open: true, ...opts, onConfirm };
+}
+
+function onConfirmOk() {
+  const cb = confirmState.value.onConfirm;
+  confirmState.value.open = false;
+  confirmState.value.onConfirm = null;
+  cb?.();
+}
+
+function onConfirmCancel() {
+  confirmState.value.open = false;
+  confirmState.value.onConfirm = null;
+}
+
+function onUserSelect(id: string) {
+  if (!id || id === store.currentUserId) {
+    return;
+  }
+
+  store.login(id);
+}
 </script>
 
 <template>
@@ -260,8 +363,28 @@ function demoToDeadline() {
     <div class="header">
       <h1>Кусок</h1>
       <div class="header-user">
-        <span class="muted">Вы: {{ store.currentUser.name }}</span>
+        <span class="muted">Вы:</span>
+        <select
+          class="input user-select"
+          :value="store.currentUserId"
+          @change="onUserSelect(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="p in store.participants" :key="p.id" :value="p.id">
+            {{ p.name }}
+          </option>
+        </select>
         <button class="btn" @click="logout">Выйти</button>
+      </div>
+    </div>
+
+    <div v-if="store.notifications.length" class="notifications">
+      <div
+        v-for="n in store.notifications"
+        :key="n.id"
+        class="notification"
+        :class="n.type === 'warn' ? 'notification-warn' : 'notification-info'"
+      >
+        {{ n.text }}
       </div>
     </div>
 
@@ -496,37 +619,72 @@ function demoToDeadline() {
         <label class="muted">Первая половина</label>
         <select v-model="newHalfA" class="input field-gap">
           <option value="">— выберите —</option>
-          <option v-for="p in menu.pizzas" :key="p.id" :value="p.id">
-            {{ p.name }} — {{ p.price }} ₽
+          <option v-for="p in firstHalfOptions" :key="p.id" :value="p.id">
+            {{ p.name }} — {{ halfPrice(p) }} ₽{{ p.half_allowed ? '/половина' : ' (целиком)' }}
           </option>
         </select>
 
         <label class="muted">Вторая половина (необязательно)</label>
-        <select v-model="newHalfB" class="input field-gap">
+        <select v-model="newHalfB" class="input field-gap" :disabled="!newHalfA">
           <option value="">— целая пицца —</option>
-          <option v-for="p in menu.pizzas.filter((x) => x.half_allowed)" :key="p.id" :value="p.id">
-            {{ p.name }}
+          <option v-for="p in secondHalfOptions" :key="p.id" :value="p.id">
+            {{ p.name }} — {{ halfPrice(p) }} ₽/половина
           </option>
         </select>
 
-        <p class="muted slices-hint">Выберите свои куски (индекс 1–8):</p>
-        <div class="slices">
-          <div
-            v-for="i in 8"
-            :key="i - 1"
-            class="slice"
-            :class="{ 'slice-reserved': selectedSlices.includes(i - 1) }"
-            @click="toggleSliceSelection(i - 1)"
-          >
-            {{ i }}
+        <p v-if="newHalfA && newHalfB && newHalfA === newHalfB" class="muted field-hint">
+          Одинаковые половины = целая пицца. Выберите «— целая пицца —» выше.
+        </p>
+
+        <p class="muted slices-hint">Выберите свои куски:</p>
+
+        <template v-if="newHalfB && newHalfA !== newHalfB">
+          <div class="half-label">{{ findMenuPizza(newHalfA)?.name }} (половина A)</div>
+          <div class="slices" style="margin-bottom: 6px">
+            <div
+              v-for="i in 4"
+              :key="i - 1"
+              class="slice"
+              :class="{ 'slice-reserved': selectedSlices.includes(i - 1) }"
+              @click="toggleSliceSelection(i - 1)"
+            >
+              {{ i }}
+            </div>
           </div>
-        </div>
+          <div class="half-label">{{ findMenuPizza(newHalfB)?.name }} (половина B)</div>
+          <div class="slices">
+            <div
+              v-for="i in 4"
+              :key="i + 3"
+              class="slice"
+              :class="{ 'slice-reserved': selectedSlices.includes(i + 3) }"
+              @click="toggleSliceSelection(i + 3)"
+            >
+              {{ i + 4 }}
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <div class="slices">
+            <div
+              v-for="i in 8"
+              :key="i - 1"
+              class="slice"
+              :class="{ 'slice-reserved': selectedSlices.includes(i - 1) }"
+              @click="toggleSliceSelection(i - 1)"
+            >
+              {{ i }}
+            </div>
+          </div>
+        </template>
 
         <div class="modal-actions">
           <button class="btn" @click="showAddForm = false">Отмена</button>
           <button
             class="btn btn-primary"
-            :disabled="!newHalfA || !selectedSlices.length"
+            :disabled="
+              !newHalfA || !selectedSlices.length || (newHalfB !== '' && newHalfA === newHalfB)
+            "
             @click="submitAddPizza"
           >
             Забронировать
@@ -564,6 +722,16 @@ function demoToDeadline() {
         </div>
       </div>
     </div>
+
+    <ConfirmModal
+      :open="confirmState.open"
+      :title="confirmState.title"
+      :text="confirmState.text"
+      :confirm-text="confirmState.confirmText"
+      :danger="confirmState.danger"
+      @confirm="onConfirmOk"
+      @cancel="onConfirmCancel"
+    />
   </div>
 </template>
 
@@ -724,5 +892,43 @@ function demoToDeadline() {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.notifications {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 360px;
+}
+
+.notification {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.notification-warn {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.notification-info {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.user-select {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 13px;
 }
 </style>

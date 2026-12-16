@@ -16,5 +16,11 @@ export default withNuxt(
       ],
     },
   },
+  {
+    files: ['**/*.vue'],
+    rules: {
+      '@typescript-eslint/unified-signatures': 'off',
+    },
+  },
   prettier,
 );
