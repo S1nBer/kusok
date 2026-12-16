@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useGatheringStore } from '~/stores/gathering.store';
 import { useMenu } from '~/composables/useMenu';
 import { calculatePricing } from '~/utils/pricing';
-import { formatKopecks, formatDuration } from '~/utils/format';
+import { formatDuration } from '~/utils/format';
 import {
   createGathering,
   checkDeadline,
@@ -14,23 +14,18 @@ import {
   reserveSlice,
   cancelSlice,
   toggleAbandoned,
-} from '~/usecases/gathering';
+} from '~/usecases/gathering.usecase';
 
 const store = useGatheringStore();
-const { menu, findPizza: findMenuPizza } = useMenu();
+const { menu } = useMenu();
 const router = useRouter();
 
 const activeTab = ref<'mine' | 'all'>('all');
 const showAddForm = ref(false);
-const newHalfA = ref('');
-const newHalfB = ref('');
-const selectedSlices = ref<number[]>([]);
 const selectedPizzaId = ref<string | null>(null);
 
 // создание сбора
 const showCreateForm = ref(false);
-const createPreset = ref<number | 'custom'>(60);
-const createCustomMinutes = ref(45);
 
 const now = ref(Date.now());
 
@@ -90,20 +85,6 @@ watch(
   },
 );
 
-watch(newHalfB, (val) => {
-  if (val && !newHalfA.value) {
-    return;
-  }
-
-  if (val && newHalfA.value) {
-    const a = menu.pizzas.find((p) => p.id === newHalfA.value);
-
-    if (a && !a.half_allowed) {
-      newHalfA.value = '';
-    }
-  }
-});
-
 const pricing = computed(() => {
   return calculatePricing({
     pizzas: store.pizzas,
@@ -130,36 +111,12 @@ const deadlineLabel = computed(() => {
   return `До дедлайна: ${formatDuration(msLeft)}`;
 });
 
-const firstHalfOptions = computed(() => {
-  if (newHalfB.value) {
-    return menu.pizzas.filter((p) => p.half_allowed);
-  }
-
-  return menu.pizzas;
-});
-
-const secondHalfOptions = computed(() => {
-  return menu.pizzas.filter((p) => p.half_allowed);
-});
-
 const selectedPizza = computed(() => {
   if (!selectedPizzaId.value) {
     return null;
   }
 
   return store.pizzas.find((p) => p.id === selectedPizzaId.value) ?? null;
-});
-
-const previewSlices = computed(() => {
-  const halfB = newHalfB.value && newHalfB.value !== newHalfA.value ? newHalfB.value : null;
-
-  return Array.from({ length: 8 }, (_, i) => ({
-    id: `preview_s${i}`,
-    index: i,
-    half: (halfB && i >= 4 ? 'B' : 'A') as 'A' | 'B',
-    status: 'free' as const,
-    ownerId: null,
-  }));
 });
 
 const validPizzasLabel = computed(() => {
@@ -181,75 +138,6 @@ useBodyScrollLock(() => anyModalOpen.value);
 function logout() {
   store.logout();
   router.push('/');
-}
-
-function pizzaTitle(halfA: string, halfB: string | null) {
-  const a = findMenuPizza(halfA);
-  const b = halfB ? findMenuPizza(halfB) : null;
-
-  if (!b || halfA === halfB) {
-    return a?.name ?? 'Пицца';
-  }
-
-  return `${a?.name ?? '?'} + ${b?.name ?? '?'}`;
-}
-
-function reservedCount(pizzaId: string) {
-  const p = store.pizzas.find((x) => x.id === pizzaId);
-
-  if (!p) {
-    return 0;
-  }
-
-  return p.slices.filter((s) => isOccupied(s)).length;
-}
-
-function badgeClass(count: number) {
-  if (store.isDeadlinePassed) {
-    return count >= menu.min_slices_to_order ? 'badge badge-ok' : 'badge badge-danger';
-  }
-
-  return count >= menu.min_slices_to_order ? 'badge badge-ok' : 'badge badge-warn';
-}
-
-function badgeText(count: number) {
-  if (store.isDeadlinePassed) {
-    return count >= menu.min_slices_to_order ? `Заказано ${count}/8` : 'Отменена';
-  }
-
-  return count >= menu.min_slices_to_order ? `Добор ${count}/8` : `Недобор ${count}/8`;
-}
-
-function toggleSliceSelection(index: number) {
-  const i = selectedSlices.value.indexOf(index);
-
-  if (i === -1) {
-    selectedSlices.value.push(index);
-  } else {
-    selectedSlices.value.splice(i, 1);
-  }
-}
-
-function openAddForm() {
-  newHalfA.value = '';
-  newHalfB.value = '';
-  selectedSlices.value = [];
-  showAddForm.value = true;
-}
-
-function submitAddPizza() {
-  if (!newHalfA.value || !store.currentUserId) {
-    return;
-  }
-
-  if (!selectedSlices.value.length) {
-    return;
-  }
-
-  const halfB = newHalfB.value === '' || newHalfB.value === newHalfA.value ? null : newHalfB.value;
-
-  createPizza(store, newHalfA.value, halfB, store.currentUserId, selectedSlices.value);
-  showAddForm.value = false;
 }
 
 function cancelMine(pizzaId: string, sliceIndex: number) {
@@ -295,21 +183,7 @@ function toggleAbandonMine(pizzaId: string, sliceIndex: number) {
 }
 
 function openCreateForm() {
-  createPreset.value = 60;
-  createCustomMinutes.value = 45;
   showCreateForm.value = true;
-}
-
-function submitCreate() {
-  const minutes = createPreset.value === 'custom' ? createCustomMinutes.value : createPreset.value;
-
-  if (minutes <= 0) {
-    return;
-  }
-
-  createGathering(store, minutes);
-  showCreateForm.value = false;
-  activeTab.value = 'all';
 }
 
 function confirmCloseGathering() {
@@ -324,10 +198,6 @@ function confirmCloseGathering() {
       closeGathering(store);
     },
   );
-}
-
-function halfPrice(p: { price: number }) {
-  return Math.round(p.price / 2);
 }
 
 function askConfirm(
@@ -384,19 +254,31 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
   selectedPizzaId.value = null;
 }
 
-function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
-  const a = findMenuPizza(halfA);
-  const b = halfB ? findMenuPizza(halfB) : null;
+function openAddForm() {
+  showAddForm.value = true;
+}
 
-  if (!a) {
-    return false;
+function onCreatePizza(payload: { halfA: string; halfB: string | null; sliceIndices: number[] }) {
+  if (!store.currentUserId) {
+    return;
   }
 
-  if (!b || halfA === halfB) {
-    return a.vegetarian;
-  }
+  createPizza(store, payload.halfA, payload.halfB, store.currentUserId, payload.sliceIndices);
+  showAddForm.value = false;
+}
 
-  return a.vegetarian && b.vegetarian;
+function onCreateGathering(minutes: number) {
+  createGathering(store, minutes);
+  showCreateForm.value = false;
+  activeTab.value = 'all';
+}
+
+function onDemoFastForward(ms: number) {
+  demoFastForward(store, ms);
+}
+
+function onDemoToDeadline() {
+  demoToDeadline(store);
 }
 </script>
 
@@ -419,16 +301,7 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
       </div>
     </div>
 
-    <div v-if="store.notifications.length" class="notifications">
-      <div
-        v-for="n in store.notifications"
-        :key="n.id"
-        class="notification"
-        :class="n.type === 'warn' ? 'notification-warn' : 'notification-info'"
-      >
-        {{ n.text }}
-      </div>
-    </div>
+    <Notifications :notifications="store.notifications" />
 
     <!-- СОСТОЯНИЕ: СБОРА НЕТ (archived) -->
     <template v-if="store.isArchived">
@@ -445,23 +318,13 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
     <!-- СОСТОЯНИЕ: СБОР ЕСТЬ (open или deadline_passed) -->
     <template v-else>
       <!-- панель времени -->
-      <div class="card time-panel">
-        <div class="time-row">
-          <span class="muted">{{ deadlineLabel }}</span>
-          <span v-if="store.isDeadlinePassed" class="badge badge-danger">Дедлайн</span>
-        </div>
-
-        <!-- демо-перемотка (только в open) -->
-        <div v-if="store.isOpen" class="time-actions">
-          <button class="btn btn-small" @click="demoFastForward(store, 15 * 60 * 1000)">
-            +15 мин
-          </button>
-          <button class="btn btn-small" @click="demoFastForward(store, 60 * 60 * 1000)">
-            +1 час
-          </button>
-          <button class="btn btn-small" @click="demoToDeadline(store)">К дедлайну</button>
-        </div>
-      </div>
+      <TimePanel
+        :label="deadlineLabel"
+        :is-open="store.isOpen"
+        :is-deadline-passed="store.isDeadlinePassed"
+        @fast-forward="onDemoFastForward"
+        @to-deadline="onDemoToDeadline"
+      />
 
       <!-- после дедлайна: кнопка закрытия у хоста -->
       <div v-if="store.isDeadlinePassed && store.isHost" class="card close-panel">
@@ -472,49 +335,12 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
       </div>
 
       <!-- итог сбора -->
-      <!-- итог сбора -->
-      <div v-if="pricing.participants.length > 0" class="card summary-card">
-        <div class="summary-row">
-          <span class="muted">{{ validPizzasLabel }}</span>
-          <strong>{{ pricing.validPizzaCount }}</strong>
-        </div>
-        <div class="summary-row">
-          <span class="muted">{{ pizzasSumLabel }}</span>
-          <span>{{ formatKopecks(pricing.subtotalKopecks) }}</span>
-        </div>
-        <div v-if="pricing.discountPercent > 0" class="summary-row">
-          <span class="muted">Скидка {{ pricing.discountPercent }}%</span>
-          <span class="summary-discount">−{{ formatKopecks(pricing.discountKopecks) }}</span>
-        </div>
-        <div v-if="pricing.deliveryTotalKopecks > 0" class="summary-row">
-          <span class="muted">Доставка</span>
-          <span>{{ formatKopecks(pricing.deliveryTotalKopecks) }}</span>
-        </div>
-        <div class="summary-row summary-total">
-          <span>Итого</span>
-          <strong>{{ formatKopecks(pricing.totalKopecks) }}</strong>
-        </div>
-      </div>
-
-      <!-- моя сумма -->
-      <div v-if="myTotal" class="card my-total-card">
-        <div class="summary-row">
-          <strong>Ваша сумма</strong>
-          <strong>{{ formatKopecks(myTotal.totalKopecks) }}</strong>
-        </div>
-        <div class="summary-row">
-          <span class="muted">Куски</span>
-          <span>{{ formatKopecks(myTotal.slicesKopecks) }}</span>
-        </div>
-        <div v-if="myTotal.deliveryKopecks > 0" class="summary-row">
-          <span class="muted">Доставка</span>
-          <span>{{ formatKopecks(myTotal.deliveryKopecks) }}</span>
-        </div>
-        <div v-if="myTotal.roundingKopecks > 0" class="summary-row">
-          <span class="muted">Округление копеек</span>
-          <span>+{{ formatKopecks(myTotal.roundingKopecks) }}</span>
-        </div>
-      </div>
+      <SummaryCard
+        :pricing="pricing"
+        :my-total="myTotal"
+        :valid-pizzas-label="validPizzasLabel"
+        :pizzas-sum-label="pizzasSumLabel"
+      />
 
       <div class="tabs">
         <button class="tab" :class="{ active: activeTab === 'mine' }" @click="activeTab = 'mine'">
@@ -537,44 +363,15 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
           </p>
         </div>
 
-        <div
+        <PizzaCard
           v-for="pizza in store.activePizzas"
           :key="pizza.id"
-          class="card pizza-card pizza-card-clickable"
-          @click="openPizzaModal(pizza.id)"
-        >
-          <div class="pizza-head">
-            <strong class="pizza-title">
-              {{ pizzaTitle(pizza.halfA, pizza.halfB) }}
-              <span
-                v-if="isVegetarianPizza(pizza.halfA, pizza.halfB)"
-                class="veg-icon"
-                title="Вегетарианская"
-              >
-                🌿
-              </span>
-            </strong>
-            <span :class="badgeClass(reservedCount(pizza.id))">
-              {{ badgeText(reservedCount(pizza.id)) }}
-            </span>
-          </div>
-
-          <div class="pizza-preview">
-            <PizzaCircle
-              :slices="pizza.slices"
-              :current-user-id="store.currentUserId"
-              :interactive="false"
-              :show-numbers="false"
-              :size="88"
-            />
-            <div class="pizza-meta">
-              <span class="muted">Занято {{ reservedCount(pizza.id) }} из 8</span>
-              <span v-if="store.isOpen" class="pizza-open-hint">
-                Нажмите, чтобы выбрать куски
-              </span>
-            </div>
-          </div>
-        </div>
+          :pizza="pizza"
+          :current-user-id="store.currentUserId"
+          variant="all"
+          :is-open="store.isOpen"
+          @open="openPizzaModal(pizza.id)"
+        />
       </div>
 
       <!-- ВКЛАДКА «МОИ КУСКИ» -->
@@ -583,180 +380,29 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
           <p class="muted" style="margin: 0">Вы пока не забронировали ни одного куска.</p>
         </div>
 
-        <div v-for="pizza in store.myPizzas" :key="pizza.id" class="card pizza-card">
-          <div class="pizza-head" @click="openPizzaModal(pizza.id)">
-            <strong class="pizza-title">
-              {{ pizzaTitle(pizza.halfA, pizza.halfB) }}
-              <span
-                v-if="isVegetarianPizza(pizza.halfA, pizza.halfB)"
-                class="veg-icon"
-                title="Вегетарианская"
-              >
-                🌿
-              </span>
-            </strong>
-            <span :class="badgeClass(reservedCount(pizza.id))">
-              {{ badgeText(reservedCount(pizza.id)) }}
-            </span>
-          </div>
-
-          <div class="pizza-preview pizza-preview-clickable" @click="openPizzaModal(pizza.id)">
-            <PizzaCircle
-              :slices="pizza.slices"
-              :current-user-id="store.currentUserId"
-              :interactive="false"
-              :show-numbers="false"
-              :size="88"
-            />
-            <div class="pizza-meta">
-              <span class="muted my-slices-label">
-                Ваши куски:
-                <template
-                  v-for="(slice, i) in pizza.slices.filter(
-                    (s) => s.ownerId === store.currentUserId,
-                  )"
-                  :key="slice.id"
-                >
-                  <span
-                    >№{{ slice.index + 1
-                    }}<span
-                      v-if="
-                        i < pizza.slices.filter((s) => s.ownerId === store.currentUserId).length - 1
-                      "
-                      >,
-                    </span></span
-                  >
-                </template>
-              </span>
-            </div>
-          </div>
-
-          <div class="my-slice-actions">
-            <template
-              v-for="slice in pizza.slices.filter((s) => s.ownerId === store.currentUserId)"
-              :key="slice.id"
-            >
-              <button
-                v-if="store.isOpen"
-                class="btn btn-small"
-                @click="cancelMine(pizza.id, slice.index)"
-              >
-                Отменить №{{ slice.index + 1 }}
-              </button>
-              <button
-                v-else
-                class="btn btn-small"
-                :class="slice.status === 'abandoned' ? 'btn-abandon-active' : 'btn-abandon'"
-                @click="toggleAbandonMine(pizza.id, slice.index)"
-              >
-                {{
-                  slice.status === 'abandoned'
-                    ? `Передумал, заберу №${slice.index + 1}`
-                    : `Не смогу забрать №${slice.index + 1}`
-                }}
-              </button>
-            </template>
-          </div>
-        </div>
+        <PizzaCard
+          v-for="pizza in store.myPizzas"
+          :key="pizza.id"
+          :pizza="pizza"
+          :current-user-id="store.currentUserId"
+          variant="mine"
+          :is-open="store.isOpen"
+          @open="openPizzaModal(pizza.id)"
+          @cancel="(i) => cancelMine(pizza.id, i)"
+          @abandon="(i) => toggleAbandonMine(pizza.id, i)"
+        />
       </div>
     </template>
 
     <!-- ФОРМА ДОБАВЛЕНИЯ ПИЦЦЫ -->
-    <div v-if="showAddForm" class="modal-backdrop">
-      <div class="card modal-card">
-        <h2 class="modal-title">Новая пицца</h2>
-
-        <label class="muted">Первая половина</label>
-        <select v-model="newHalfA" class="input field-gap">
-          <option value="">— выберите —</option>
-          <option v-for="p in firstHalfOptions" :key="p.id" :value="p.id">
-            {{ p.name }}{{ p.vegetarian ? ' 🌿' : '' }} — {{ halfPrice(p) }} ₽{{
-              p.half_allowed ? '/половина' : ' (целиком)'
-            }}
-          </option>
-        </select>
-
-        <label class="muted">Вторая половина (необязательно)</label>
-        <select v-model="newHalfB" class="input field-gap" :disabled="!newHalfA">
-          <option value="">— целая пицца —</option>
-          <option v-for="p in secondHalfOptions" :key="p.id" :value="p.id">
-            {{ p.name }}{{ p.vegetarian ? ' 🌿' : '' }} — {{ halfPrice(p) }} ₽/половина
-          </option>
-        </select>
-
-        <p v-if="newHalfA && newHalfB && newHalfA === newHalfB" class="muted field-hint">
-          Одинаковые половины = целая пицца. Выберите «— целая пицца —» выше.
-        </p>
-
-        <p class="muted slices-hint">Выберите свои куски:</p>
-
-        <div class="circle-wrap">
-          <PizzaCircle
-            :slices="previewSlices"
-            :selected-indices="selectedSlices"
-            :interactive="true"
-            :size="240"
-            @select="toggleSliceSelection"
-          />
-        </div>
-
-        <div class="chip-row">
-          <button
-            v-for="i in 8"
-            :key="i - 1"
-            type="button"
-            class="chip"
-            :class="{ 'chip-selected': selectedSlices.includes(i - 1) }"
-            @click="toggleSliceSelection(i - 1)"
-          >
-            {{ i }}
-          </button>
-        </div>
-
-        <div class="modal-actions">
-          <button class="btn" @click="showAddForm = false">Отмена</button>
-          <button
-            class="btn btn-primary"
-            :disabled="
-              !newHalfA || !selectedSlices.length || (newHalfB !== '' && newHalfA === newHalfB)
-            "
-            @click="submitAddPizza"
-          >
-            Забронировать
-          </button>
-        </div>
-      </div>
-    </div>
+    <AddPizzaModal :open="showAddForm" @close="showAddForm = false" @create="onCreatePizza" />
 
     <!-- ФОРМА СОЗДАНИЯ СБОРА -->
-    <div v-if="showCreateForm" class="modal-backdrop">
-      <div class="card modal-card">
-        <h2 class="modal-title">Новый сбор</h2>
-
-        <label class="muted">Дедлайн</label>
-        <select v-model="createPreset" class="input field-gap">
-          <option :value="15">15 минут</option>
-          <option :value="60">1 час</option>
-          <option :value="120">2 часа</option>
-          <option value="custom">Своё время</option>
-        </select>
-
-        <template v-if="createPreset === 'custom'">
-          <label class="muted">Минут до дедлайна</label>
-          <input
-            v-model.number="createCustomMinutes"
-            type="number"
-            min="1"
-            class="input field-gap"
-          />
-        </template>
-
-        <div class="modal-actions">
-          <button class="btn" @click="showCreateForm = false">Отмена</button>
-          <button class="btn btn-primary" @click="submitCreate">Создать</button>
-        </div>
-      </div>
-    </div>
+    <CreateGatheringModal
+      :open="showCreateForm"
+      @close="showCreateForm = false"
+      @create="onCreateGathering"
+    />
 
     <ConfirmModal
       :open="confirmState.open"
@@ -796,38 +442,6 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
   font-size: 16px;
 }
 
-.time-panel {
-  margin-bottom: 12px;
-}
-
-.time-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.time-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.btn-small {
-  padding: 5px 10px;
-  font-size: 13px;
-}
-
-.btn-abandon {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.btn-abandon-active {
-  border-color: var(--ok);
-  color: var(--ok);
-}
-
 .close-panel {
   margin-bottom: 12px;
   border-color: var(--primary);
@@ -837,216 +451,13 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
   margin: 0 0 10px;
 }
 
-.summary-card {
-  margin-bottom: 12px;
-}
-
-.summary-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 2px 0;
-}
-
-.summary-discount {
-  color: var(--ok);
-}
-
-.summary-total {
-  border-top: 1px solid var(--border);
-  margin-top: 6px;
-  padding-top: 8px;
-}
-
-.my-total-card {
-  margin-bottom: 12px;
-  border-color: var(--primary);
-}
-
 .add-btn {
   margin-bottom: 12px;
-}
-
-.pizza-card {
-  margin-bottom: 12px;
-}
-
-.pizza-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.my-slice-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 10;
-}
-
-.modal-card {
-  max-width: 480px;
-  width: 100%;
-}
-
-.modal-title {
-  margin: 0 0 12px;
-  font-size: 16px;
-}
-
-.field-gap {
-  margin-bottom: 10px;
-}
-
-.slices-hint {
-  margin: 10px 0 4px;
-}
-
-.modal-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.notifications {
-  position: fixed;
-  top: 12px;
-  right: 12px;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 360px;
-}
-
-.notification {
-  padding: 10px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-.notification-warn {
-  background: var(--warn-bg);
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
-.notification-info {
-  background: var(--ok-bg);
-  border-color: var(--ok);
-  color: var(--ok);
 }
 
 .user-select {
   width: auto;
   padding: 6px 10px;
   font-size: 13px;
-}
-
-.circle-wrap {
-  display: flex;
-  justify-content: center;
-  margin: 8px 0 12px;
-}
-
-.chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: center;
-  margin: 0 0 16px;
-}
-
-.chip {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  border: 1px solid var(--slice-free-border);
-  background: var(--slice-free);
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.chip-selected {
-  background: var(--slice-selected);
-  border-color: var(--slice-selected-border);
-  color: #fff;
-}
-
-.pizza-card-clickable {
-  cursor: pointer;
-  transition:
-    box-shadow 0.15s ease,
-    transform 0.1s ease;
-}
-
-.pizza-card-clickable:hover {
-  box-shadow: var(--shadow-lg);
-}
-
-.pizza-preview {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 12px;
-}
-
-.pizza-preview-clickable {
-  cursor: pointer;
-}
-
-.pizza-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.pizza-open-hint {
-  font-size: 12px;
-  color: var(--primary);
-  font-weight: 500;
-}
-
-.pizza-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.veg-icon {
-  font-size: 13px;
-  cursor: help;
-  filter: saturate(0.9);
-}
-
-@media (max-width: 480px) {
-  .chip {
-    width: 30px;
-    height: 30px;
-    font-size: 12px;
-  }
-
-  .chip-row {
-    gap: 4px;
-  }
 }
 </style>
