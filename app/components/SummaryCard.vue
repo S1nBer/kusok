@@ -55,14 +55,14 @@ defineProps<Props>();
     </div>
   </div>
 
-  <div v-if="myPending && !myTotal" class="card pending-card">
+  <div v-if="myPending && myPending.slicesKopecks > 0" class="card pending-card">
     <div class="summary-row">
       <strong>Предварительно</strong>
       <strong>{{ formatKopecks(myPending.slicesKopecks) }}</strong>
     </div>
     <p class="muted pending-hint">
-      Пицца(ы) с вашими кусками пока не набирается (нужно 6 из 8). Если не добрать до дедлайна —
-      заказ не поедет, деньги не списываются.
+      Куски в пиццах с недобором (меньше 6 из 8). Если не добрать до дедлайна — эти пиццы не поедут,
+      деньги за них не списываются. Сумма предварительная и изменится, когда в пицце доберут куски.
     </p>
   </div>
 </template>

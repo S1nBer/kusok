@@ -244,19 +244,13 @@ export function calculatePricing(input: PricingInput): PricingResult {
       continue;
     }
 
-    const price = pizzaPriceKopecks(pizza, menu);
-    const nominalSum = reserved.reduce((sum, s) => sum + nominalSliceKopecks(pizza, s, menu), 0);
-    const coefficient = nominalSum > 0 ? price / nominalSum : 1;
-
     for (const s of reserved) {
       if (!s.ownerId) {
         continue;
       }
 
       const nominal = nominalSliceKopecks(pizza, s, menu);
-      const share = Math.round(nominal * coefficient);
-
-      pendingMap.set(s.ownerId, (pendingMap.get(s.ownerId) ?? 0) + share);
+      pendingMap.set(s.ownerId, (pendingMap.get(s.ownerId) ?? 0) + nominal);
     }
   }
 

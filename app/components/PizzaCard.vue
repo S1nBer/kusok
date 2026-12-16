@@ -4,6 +4,7 @@ import type { Pizza } from '~/types/gathering.types';
 interface Props {
   pizza: Pizza;
   currentUserId: string | null;
+  userNames: Record<string, string>;
   variant: 'all' | 'mine';
   isOpen: boolean;
 }
@@ -69,6 +70,16 @@ const badgeText = computed(() => {
 const mySlices = computed(() => {
   return props.pizza.slices.filter((s) => s.ownerId === props.currentUserId);
 });
+
+const owners = computed(() => {
+  return props.pizza.slices
+    .filter((s) => s.ownerId)
+    .map((s) => ({
+      index: s.index,
+      name: props.userNames[s.ownerId as string] ?? s.ownerId ?? '?',
+      status: s.status,
+    }));
+});
 </script>
 
 <template>
@@ -112,6 +123,17 @@ const mySlices = computed(() => {
         </template>
       </div>
     </div>
+
+    <p v-if="owners.length" class="slice-owners">
+      <span
+        v-for="o in owners"
+        :key="o.index"
+        class="slice-owner"
+        :class="{ 'slice-owner-abandoned': o.status === 'abandoned' }"
+      >
+        №{{ o.index + 1 }} {{ o.name }}
+      </span>
+    </p>
 
     <div v-if="variant === 'mine'" class="my-slice-actions">
       <template v-for="slice in mySlices" :key="slice.id">
@@ -212,5 +234,25 @@ const mySlices = computed(() => {
 .btn-abandon-active {
   border-color: var(--ok);
   color: var(--ok);
+}
+
+.slice-owners {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slice-owner {
+  background: var(--slice-free);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+.slice-owner-abandoned {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 </style>

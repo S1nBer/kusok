@@ -136,6 +136,16 @@ const myPending = computed(() => {
   return pricing.value.pendingTotals.find((p) => p.participantId === store.currentUserId) ?? null;
 });
 
+const userNames = computed(() => {
+  const map: Record<string, string> = {};
+
+  for (const p of store.participants) {
+    map[p.id] = p.name;
+  }
+
+  return map;
+});
+
 useBodyScrollLock(() => anyModalOpen.value);
 
 function logout() {
@@ -372,6 +382,7 @@ function onDemoToDeadline() {
           :key="pizza.id"
           :pizza="pizza"
           :current-user-id="store.currentUserId"
+          :user-names="userNames"
           variant="all"
           :is-open="store.isOpen"
           @open="openPizzaModal(pizza.id)"
@@ -389,6 +400,7 @@ function onDemoToDeadline() {
           :key="pizza.id"
           :pizza="pizza"
           :current-user-id="store.currentUserId"
+          :user-names="userNames"
           variant="mine"
           :is-open="store.isOpen"
           @open="openPizzaModal(pizza.id)"
