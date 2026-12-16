@@ -80,7 +80,7 @@ export function nominalSliceKopecks(pizza: Pizza, slice: Slice, menu: Menu): num
 }
 
 export function isValidPizza(pizza: Pizza, menu: Menu): boolean {
-  const reserved = pizza.slices.filter((s) => s.status === 'reserved').length;
+  const reserved = pizza.slices.filter(isOccupied).length;
 
   return reserved >= menu.min_slices_to_order;
 }
@@ -103,7 +103,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
   let validCount = 0;
 
   for (const pizza of pizzas) {
-    const reserved = pizza.slices.filter((s) => s.status === 'reserved');
+    const reserved = pizza.slices.filter(isOccupied);
 
     if (!reserved.length) {
       continue;
@@ -166,7 +166,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
     }
 
     for (const s of pizza.slices) {
-      if (s.status === 'reserved' && s.ownerId) {
+      if (isOccupied(s) && s.ownerId) {
         deliveryParticipants.add(s.ownerId);
       }
     }
@@ -188,7 +188,7 @@ export function calculatePricing(input: PricingInput): PricingResult {
     }
 
     for (const s of pizza.slices) {
-      if (s.status === 'reserved' && s.ownerId) {
+      if (isOccupied(s) && s.ownerId) {
         const price = breakdown.slicePriceKopecks[s.id] ?? 0;
         sliceSums.set(s.ownerId, (sliceSums.get(s.ownerId) ?? 0) + price);
       }
@@ -255,4 +255,8 @@ export function calculatePricing(input: PricingInput): PricingResult {
     participants,
     totalKopecks,
   };
+}
+
+export function isOccupied(slice: Slice): boolean {
+  return slice.status === 'reserved' || slice.status === 'abandoned';
 }

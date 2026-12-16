@@ -177,4 +177,17 @@ describe('calculatePricing', () => {
     expect(res.discountPercent).toBe(10);
     expect(res.discountKopecks).toBe(38500);
   });
+
+  it('abandoned кусок не меняет сумму и валидность', () => {
+    const p = makePizza('p1', 'pepperoni', null, ['a', 'a', 'b', 'b', 'c', 'c', null, null]);
+
+    p.slices[0]!.status = 'abandoned';
+    p.slices[2]!.status = 'abandoned';
+
+    const res = calculatePricing({ pizzas: [p], menu, participantOrder: ['a', 'b', 'c'] });
+
+    expect(res.validPizzaCount).toBe(1);
+    expect(res.subtotalKopecks).toBe(79000);
+    expect(res.participants.find((x) => x.participantId === 'a')?.slicesKopecks).toBeGreaterThan(0);
+  });
 });

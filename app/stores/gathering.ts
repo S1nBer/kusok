@@ -421,6 +421,7 @@ export const useGatheringStore = defineStore('gathering', {
 
       return true;
     },
+
     toggleAbandoned(pizzaId: string, sliceIndex: number, ownerId: string) {
       if (this.status !== 'deadline_passed') {
         return false;
