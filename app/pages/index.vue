@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
-import { useGatheringStore } from '~/stores/gathering';
+import { useGatheringStore } from '~/stores/gathering.store';
 import { usePeople } from '~/composables/usePeople';
 
 const store = useGatheringStore();

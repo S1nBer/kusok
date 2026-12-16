@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { Slice } from '~/stores/gathering';
+import type { Slice } from '~/stores/gathering.store';
 
 interface Props {
   slices: Slice[];

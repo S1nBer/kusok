@@ -1,4 +1,4 @@
-import type { Pizza, Slice } from '~/stores/gathering';
+import type { Pizza, Slice } from '~/stores/gathering.store';
 import type { Menu } from '~/composables/useMenu';
 
 export interface PricingInput {

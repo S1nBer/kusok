@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { calculatePricing, discountPercentFor, isValidPizza } from './pricing';
-import type { Pizza } from '~/stores/gathering';
+import type { Pizza } from '~/stores/gathering.store';
 import type { Menu } from '~/composables/useMenu';
 
 const menu: Menu = {

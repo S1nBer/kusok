@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
-import { useGatheringStore } from '~/stores/gathering';
+import { useGatheringStore } from '~/stores/gathering.store';
 import { useMenu } from '~/composables/useMenu';
 import { calculatePricing } from '~/utils/pricing';
 import { formatKopecks, formatDuration } from '~/utils/format';
+import {
+  createGathering,
+  checkDeadline,
+  closeGathering,
+  demoFastForward,
+  demoToDeadline,
+  createPizza,
+  reserveSlice,
+  cancelSlice,
+  toggleAbandoned,
+} from '~/usecases/gathering';
 
 const store = useGatheringStore();
 const { menu, findPizza: findMenuPizza } = useMenu();
@@ -41,6 +52,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 
 onMounted(() => {
   store.init();
+  checkDeadline(store);
 
   if (!store.currentUserId) {
     router.push('/');
@@ -54,7 +66,7 @@ onMounted(() => {
 
   timer = setInterval(() => {
     now.value = Date.now();
-    store.checkDeadline();
+    checkDeadline(store);
   }, 1000);
 });
 
@@ -78,13 +90,7 @@ watch(
   },
 );
 
-watch(newHalfA, () => {
-  selectedSlices.value = [];
-});
-
 watch(newHalfB, (val) => {
-  selectedSlices.value = [];
-
   if (val && !newHalfA.value) {
     return;
   }
@@ -242,7 +248,7 @@ function submitAddPizza() {
 
   const halfB = newHalfB.value === '' || newHalfB.value === newHalfA.value ? null : newHalfB.value;
 
-  store.createPizza(newHalfA.value, halfB, store.currentUserId, selectedSlices.value);
+  createPizza(store, newHalfA.value, halfB, store.currentUserId, selectedSlices.value);
   showAddForm.value = false;
 }
 
@@ -270,14 +276,14 @@ function cancelMine(pizzaId: string, sliceIndex: number) {
         danger: true,
       },
       () => {
-        store.cancelSlice(pizzaId, sliceIndex, store.currentUserId!);
+        cancelSlice(store, pizzaId, sliceIndex, store.currentUserId!);
       },
     );
 
     return;
   }
 
-  store.cancelSlice(pizzaId, sliceIndex, store.currentUserId);
+  cancelSlice(store, pizzaId, sliceIndex, store.currentUserId);
 }
 
 function toggleAbandonMine(pizzaId: string, sliceIndex: number) {
@@ -285,7 +291,7 @@ function toggleAbandonMine(pizzaId: string, sliceIndex: number) {
     return;
   }
 
-  store.toggleAbandoned(pizzaId, sliceIndex, store.currentUserId);
+  toggleAbandoned(store, pizzaId, sliceIndex, store.currentUserId);
 }
 
 function openCreateForm() {
@@ -301,12 +307,12 @@ function submitCreate() {
     return;
   }
 
-  store.createGathering(minutes);
+  createGathering(store, minutes);
   showCreateForm.value = false;
   activeTab.value = 'all';
 }
 
-function closeGathering() {
+function confirmCloseGathering() {
   askConfirm(
     {
       title: 'Закрыть сбор?',
@@ -315,17 +321,9 @@ function closeGathering() {
       danger: true,
     },
     () => {
-      store.closeGathering();
+      closeGathering(store);
     },
   );
-}
-
-function demoFastForward(ms: number) {
-  store.demoFastForward(ms);
-}
-
-function demoToDeadline() {
-  store.demoToDeadline();
 }
 
 function halfPrice(p: { price: number }) {
@@ -376,9 +374,10 @@ function onPizzaSave(changes: { index: number; action: 'reserve' | 'cancel' }[])
 
   for (const c of changes) {
     if (c.action === 'reserve') {
-      store.reserveSlice(pizzaId, c.index, store.currentUserId);
+      reserveSlice(store, pizzaId, c.index, store.currentUserId);
     } else if (c.action === 'cancel') {
-      store.cancelSlice(pizzaId, c.index, store.currentUserId);
+      reserveSlice(store, pizzaId, c.index, store.currentUserId);
+      cancelSlice(store, pizzaId, c.index, store.currentUserId);
     }
   }
 
@@ -454,9 +453,13 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
 
         <!-- демо-перемотка (только в open) -->
         <div v-if="store.isOpen" class="time-actions">
-          <button class="btn btn-small" @click="demoFastForward(15 * 60 * 1000)">+15 мин</button>
-          <button class="btn btn-small" @click="demoFastForward(60 * 60 * 1000)">+1 час</button>
-          <button class="btn btn-small" @click="demoToDeadline">К дедлайну</button>
+          <button class="btn btn-small" @click="demoFastForward(store, 15 * 60 * 1000)">
+            +15 мин
+          </button>
+          <button class="btn btn-small" @click="demoFastForward(store, 60 * 60 * 1000)">
+            +1 час
+          </button>
+          <button class="btn btn-small" @click="demoToDeadline(store)">К дедлайну</button>
         </div>
       </div>
 
@@ -465,7 +468,7 @@ function isVegetarianPizza(halfA: string, halfB: string | null): boolean {
         <p class="muted close-hint">
           Заказ оформлен, суммы зафиксированы. Когда все разобрались — закройте сбор.
         </p>
-        <button class="btn btn-primary" @click="closeGathering">Закрыть сбор</button>
+        <button class="btn btn-primary" @click="confirmCloseGathering">Закрыть сбор</button>
       </div>
 
       <!-- итог сбора -->

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { Pizza, Slice } from '~/stores/gathering';
+import type { Pizza, Slice } from '~/stores/gathering.store';
 import { useMenu } from '~/composables/useMenu';
 
 interface Props {
