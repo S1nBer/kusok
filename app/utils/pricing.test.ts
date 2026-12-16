@@ -117,8 +117,8 @@ describe('calculatePricing', () => {
     const slicesSum = res.participants.reduce((s, x) => s + x.slicesKopecks, 0);
 
     expect(res.validPizzaCount).toBe(1);
-    expect(res.subtotalKopecks).toBe(148000);
-    expect(slicesSum).toBe(148000);
+    expect(res.subtotalKopecks).toBe(74000);
+    expect(slicesSum).toBe(74000);
     expect(res.participants[0]?.deliveryKopecks).toBe(14500);
     expect(res.participants[1]?.deliveryKopecks).toBe(14500);
   });

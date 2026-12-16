@@ -48,11 +48,11 @@ function pizzaPriceKopecks(pizza: Pizza, menu: Menu): number {
     return 0;
   }
 
-  if (!pizza.halfB || pizza.halfA === pizza.halfB) {
+  if (!b || !pizza.halfB || pizza.halfA === pizza.halfB) {
     return toKopecks(a.price);
   }
 
-  return toKopecks(a.price) + toKopecks(b?.price ?? 0);
+  return Math.round((toKopecks(a.price) + toKopecks(b.price)) / 2);
 }
 
 export function nominalSliceKopecks(pizza: Pizza, slice: Slice, menu: Menu): number {
@@ -67,7 +67,7 @@ export function nominalSliceKopecks(pizza: Pizza, slice: Slice, menu: Menu): num
   }
 
   if (slice.half === 'A') {
-    return Math.round(toKopecks(a.price) / 4);
+    return Math.round(toKopecks(a.price) / 8);
   }
 
   const b = menu.pizzas.find((p) => p.id === pizza.halfB);
@@ -76,7 +76,7 @@ export function nominalSliceKopecks(pizza: Pizza, slice: Slice, menu: Menu): num
     return 0;
   }
 
-  return Math.round(toKopecks(b.price) / 4);
+  return Math.round(toKopecks(b.price) / 8);
 }
 
 export function isValidPizza(pizza: Pizza, menu: Menu): boolean {

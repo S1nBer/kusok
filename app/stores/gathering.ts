@@ -21,6 +21,13 @@ export interface Pizza {
   createdAt: number;
 }
 
+export interface Notification {
+  id: string;
+  type: 'warn' | 'info';
+  text: string;
+  createdAt: number;
+}
+
 interface State {
   pizzas: Pizza[];
   participants: Person[];
@@ -28,6 +35,7 @@ interface State {
   hostId: string | null;
   deadlineAt: number | null;
   status: GatheringStatus;
+  notifications: Notification[];
 }
 
 const STORAGE_KEY = 'kusok.state.v2';
@@ -58,6 +66,7 @@ export const useGatheringStore = defineStore('gathering', {
     hostId: null,
     deadlineAt: null,
     status: 'archived',
+    notifications: [],
   }),
 
   getters: {
@@ -365,18 +374,53 @@ export const useGatheringStore = defineStore('gathering', {
         return false;
       }
 
+      const menu = useMenu();
+      const reservedBefore = pizza.slices.filter((s) => s.status === 'reserved').length;
+      const wasValid = reservedBefore >= menu.menu.min_slices_to_order;
+      const willBeValid = reservedBefore - 1 >= menu.menu.min_slices_to_order;
+
       slice.status = 'free';
       slice.ownerId = null;
 
-      if (!pizza.slices.some((s) => s.status !== 'free')) {
+      const stillHasReserved = pizza.slices.some((s) => s.status === 'reserved');
+
+      if (!stillHasReserved) {
         this.pizzas = this.pizzas.filter((p) => p.id !== pizzaId);
+        this.persist();
+
+        return true;
+      }
+
+      if (wasValid && !willBeValid) {
+        const a = menu.menu.pizzas.find((p) => p.id === pizza.halfA);
+        const b = pizza.halfB ? menu.menu.pizzas.find((p) => p.id === pizza.halfB) : null;
+        const title =
+          !b || pizza.halfA === pizza.halfB
+            ? (a?.name ?? 'Пицца')
+            : `${a?.name ?? '?'} + ${b?.name ?? '?'}`;
+
+        const remainingOwners = [
+          ...new Set(
+            pizza.slices
+              .filter((s) => s.status === 'reserved' && s.ownerId)
+              .map((s) => s.ownerId as string),
+          ),
+        ];
+
+        const names = remainingOwners
+          .map((id) => this.participants.find((p) => p.id === id)?.name ?? id)
+          .join(', ');
+
+        this.notify(
+          'warn',
+          `Пицца «${title}»: недобор ${reservedBefore - 1}/${menu.menu.min_slices_to_order}. ${names ? `${names}, что-то предпринимайте.` : 'Что-то предпринимайте.'}`,
+        );
       }
 
       this.persist();
 
       return true;
     },
-
     toggleAbandoned(pizzaId: string, sliceIndex: number, ownerId: string) {
       if (this.status !== 'deadline_passed') {
         return false;
@@ -405,6 +449,17 @@ export const useGatheringStore = defineStore('gathering', {
       this.persist();
 
       return true;
+    },
+
+    notify(type: 'warn' | 'info', text: string) {
+      const id = `n_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      this.notifications.push({ id, type, text, createdAt: Date.now() });
+
+      // авто-удаление через 6 секунд
+      setTimeout(() => {
+        this.notifications = this.notifications.filter((n) => n.id !== id);
+      }, 6000);
     },
   },
 });
