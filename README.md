@@ -4,7 +4,7 @@
 
 ## Демо
 
-- Прототип: [ссылка на Netlify]
+- Прототип: [[ссылка на Netlify]](https://kusok-for-bold-friday.netlify.app/)
 
 ## Что внутри
 
